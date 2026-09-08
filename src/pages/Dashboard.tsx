@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadStripe, type Stripe, type StripeElementsOptions } from "@stripe/stripe-js";
 import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
-import { useAction, useMutation, useQuery } from "convex/react";
+import { useAction, useMutation, useQueries, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { toast } from "sonner";
+import { useNavigate } from "react-router";
+import { useAuth } from "@/hooks/use-auth";
 import {
   BadgeCheck,
   CreditCard,
@@ -12,13 +15,63 @@ import {
   Play,
   ShieldCheck,
   Sparkles,
+  Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
+
+// Load Stripe.js once for the whole page.
+const stripePromise = loadStripe(
+  (import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY as string) ?? "",
+);
+
+// ---------------------------------------------------------------- helpers
+
+/** Upload a blob to Convex storage and return its storage id. */
+async function uploadToStorage(uploadUrl: string, blob: Blob): Promise<Id<"_storage">> {
+  const res = await fetch(uploadUrl, {
+    method: "POST",
+    headers: { "Content-Type": blob.type || "application/octet-stream" },
+    body: blob,
+  });
+  if (!res.ok) throw new Error("Échec de l'envoi du fichier");
+  const json = (await res.json()) as { storageId: Id<"_storage"> };
+  return json.storageId;
+}
+
+/** Capture a thumbnail frame from a video file via canvas. */
+function captureThumb(file: File): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    video.preload = "metadata";
+    video.muted = true;
+    video.src = url;
+    const cleanup = (blob: Blob | null) => {
+      URL.revokeObjectURL(url);
+      resolve(blob);
+    };
+    video.onloadeddata = () => {
+      video.currentTime = Math.min(1, (video.duration || 1) / 3);
+    };
+    video.onseeked = () => {
+      const canvas = document.createElement("canvas");
+      const ratio = video.videoHeight && video.videoWidth ? video.videoHeight / video.videoWidth : 9 / 16;
+      canvas.width = 640;
+      canvas.height = Math.round(640 * ratio);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return cleanup(null);
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob((blob) => cleanup(blob), "image/jpeg", 0.8);
+    };
+    video.onerror = () => cleanup(null);
+  });
+}
 
 // ---------------------------------------------------------------- hooks
 
@@ -176,7 +229,7 @@ function StripeCheckout({ email, onDone, onCancel }: { email: string; onDone: ()
   }
 
   return (
-    <Elements stripe={loadStripe((import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY as string) ?? "")} options={options}>
+    <Elements stripe={stripePromise} options={options}>
       <CheckoutForm
         clientSecret={clientSecret}
         email={email}
@@ -293,11 +346,44 @@ function PremiumCard({ email, isPremium }: { email: string; isPremium: boolean }
   );
 }
 
-// ---------------------------------------------------------------- video grid
+// ---------------------------------------------------------------- video grid + player
 
 function VideoGrid({ isPremium }: { isPremium: boolean }) {
   const videos = useQuery(api.videos.listPublished);
-  const getVideoUrl = useQuery(api.videos.getVideoUrl, videos && videos.length > 0 && isPremium ? { storageId: videos[0].storageId! } : "skip");
+  const [playing, setPlaying] = useState<{ id: string; title: string } | null>(null);
+  const playingVideo = videos?.find((v) => v._id === playing?.id) ?? null;
+
+  // Batch-fetch media URLs for all videos at once.
+  const urlQueries = useQueries(
+    useMemo(() => {
+      const map: Record<
+        string,
+        { query: typeof api.videos.getVideoUrl; args: { storageId: Id<"_storage"> } }
+      > = {};
+      if (!isPremium) return map;
+      for (const video of videos ?? []) {
+        const sid = video.thumbStorageId ?? video.storageId;
+        if (sid) map[video._id] = { query: api.videos.getVideoUrl, args: { storageId: sid } };
+      }
+      return map;
+    }, [videos, isPremium]),
+  );
+
+  const open = (id: string, title: string) => {
+    if (!isPremium) {
+      toast.error("Abonne-toi au Premium pour regarder les vidéos.");
+      return;
+    }
+    setPlaying({ id, title });
+  };
+
+  // The player always needs the real video file, not the thumbnail.
+  const playingVideoFileUrl = useQuery(
+    api.videos.getVideoUrl,
+    playing && isPremium && playingVideo?.storageId
+      ? { storageId: playingVideo.storageId }
+      : "skip",
+  );
 
   if (videos === undefined) {
     return (
@@ -319,36 +405,71 @@ function VideoGrid({ isPremium }: { isPremium: boolean }) {
 
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-      {videos.map((video) => (
-        <div
-          key={video._id}
-          className="group relative overflow-hidden rounded-xl border border-border/70 bg-card"
-        >
-          <div className="relative aspect-video w-full overflow-hidden">
-            {isPremium && video.thumbStorageId && video._id === videos[0]._id && getVideoUrl ? (
-              <img src={getVideoUrl} alt={video.title} className="h-full w-full object-cover" />
-            ) : (
-              <>
-                <div className={cn("absolute inset-0 bg-gradient-to-br from-primary/25 via-fuchsia-500/15 to-cyan-400/10", !isPremium && "blurred-thumb")} />
-                <div className={cn("absolute inset-0 flex items-center justify-center", !isPremium && "lock-overlay")}>
-                  {isPremium ? (
-                    <Play className="size-10 text-white/90 drop-shadow" />
-                  ) : (
-                    <div className="flex flex-col items-center gap-1.5 text-white">
-                      <Lock className="size-7" />
-                      <span className="text-xs font-semibold tracking-wide">PREMIUM</span>
-                    </div>
-                  )}
-                </div>
-              </>
+      {videos.map((video) => {
+        const thumbUrl = urlQueries[video._id] as string | undefined;
+        return (
+          <button
+            key={video._id}
+            type="button"
+            onClick={() => open(video._id, video.title)}
+            className="group relative overflow-hidden rounded-xl border border-border/70 bg-card text-left transition-colors hover:border-primary/40"
+          >
+            <div className="relative aspect-video w-full overflow-hidden">
+              {thumbUrl ? (
+                <img
+                  src={thumbUrl}
+                  alt={video.title}
+                  className={cn("h-full w-full object-cover", !isPremium && "blurred-thumb")}
+                />
+              ) : (
+                <div className="absolute inset-0 bg-gradient-to-br from-primary/25 via-fuchsia-500/15 to-cyan-400/10" />
+              )}
+              <div className={cn("absolute inset-0 flex items-center justify-center", !isPremium && "lock-overlay")}>
+                {isPremium ? (
+                  <div className="flex size-12 items-center justify-center rounded-full bg-black/50 backdrop-blur transition-transform group-hover:scale-110">
+                    <Play className="size-5 fill-white text-white" />
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center gap-1.5 text-white">
+                    <Lock className="size-7" />
+                    <span className="text-xs font-semibold tracking-wide">PREMIUM</span>
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2 border-t border-border/60 p-3">
+              <span className="truncate text-sm font-medium">{video.title}</span>
+              {video.city && <Badge variant="outline" className="shrink-0 text-xs">{video.city}</Badge>}
+            </div>
+          </button>
+        );
+      })}
+
+      <Dialog open={!!playing} onOpenChange={(o) => !o && setPlaying(null)}>
+        <DialogContent className="max-w-3xl overflow-hidden border-border/70 bg-card p-0">
+          <DialogTitle className="sr-only">{playing?.title ?? "Lecteur vidéo"}</DialogTitle>
+          {playingVideo && isPremium && playingVideoFileUrl ? (
+            <video
+              key={playingVideo._id}
+              src={playingVideoFileUrl}
+              controls
+              autoPlay
+              playsInline
+              className="aspect-video max-h-[75vh] w-full bg-black"
+            />
+          ) : (
+            <div className="flex h-64 items-center justify-center">
+              <Loader2 className="size-6 animate-spin text-muted-foreground" />
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-2 border-t border-border/60 px-4 py-3">
+            <span className="truncate text-sm font-medium">{playing?.title}</span>
+            {playingVideo?.city && (
+              <Badge variant="outline" className="shrink-0 text-xs">{playingVideo.city}</Badge>
             )}
           </div>
-          <div className="flex items-center justify-between gap-2 border-t border-border/60 p-3">
-            <span className="truncate text-sm font-medium">{video.title}</span>
-            {video.city && <Badge variant="outline" className="shrink-0 text-xs">{video.city}</Badge>}
-          </div>
-        </div>
-      ))}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -446,11 +567,47 @@ function AdminPanel() {
   const videos = useQuery(api.videos.listAll);
   const setStatus = useMutation(api.videos.setStatus);
   const remove = useMutation(api.videos.remove);
+  const generateUploadUrl = useMutation(api.videos.generateUploadUrl);
+  const registerVideo = useMutation(api.videos.upload);
   const verifyAdminCode = useMutation(api.admin.verifyAdminCode);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const [title, setTitle] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const fmt = (cents: number) => `${(cents / 100).toFixed(2)} €`;
+
+  const handleUpload = async () => {
+    if (!file || !title.trim()) return;
+    setUploading(true);
+    try {
+      const uploadUrl = await generateUploadUrl();
+      const storageId = await uploadToStorage(uploadUrl, file);
+      let thumbStorageId: Id<"_storage"> | undefined;
+      const thumb = await captureThumb(file);
+      if (thumb) {
+        const thumbUrl = await generateUploadUrl();
+        thumbStorageId = await uploadToStorage(thumbUrl, thumb);
+      }
+      await registerVideo({
+        title: title.trim(),
+        storageId,
+        thumbStorageId,
+        mimeType: file.type || undefined,
+        size: file.size,
+      });
+      toast.success("Vidéo envoyée — en attente de modération.");
+      setTitle("");
+      setFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Échec de l'upload.");
+    } finally {
+      setUploading(false);
+    }
+  };
 
   if (!stats) {
     return (
@@ -482,6 +639,35 @@ function AdminPanel() {
 
   return (
     <div className="flex flex-col gap-4">
+      <Card className="border-border/70 bg-card/60 shadow-none">
+        <CardContent className="flex flex-col gap-3 p-4">
+          <div className="text-sm font-semibold">Uploader une vidéo</div>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Titre de la vidéo"
+              className="sm:flex-1"
+            />
+            <Input
+              ref={fileInputRef}
+              type="file"
+              accept="video/*"
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              className="text-muted-foreground sm:w-72 file:mr-2 file:cursor-pointer file:rounded-md file:border-0 file:bg-primary file:px-2 file:py-1 file:text-xs file:text-primary-foreground"
+            />
+          </div>
+          <Button
+            onClick={handleUpload}
+            disabled={uploading || !file || !title.trim()}
+            className="cursor-pointer gap-2 self-start"
+          >
+            {uploading ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
+            {uploading ? "Envoi en cours…" : "Envoyer (modération)"}
+          </Button>
+        </CardContent>
+      </Card>
+
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
           { label: "Vidéos", value: stats.videos },
@@ -520,7 +706,13 @@ function AdminPanel() {
                   >
                     {p.status === "succeeded" ? "Payé" : p.status === "failed" ? "Échoué" : "Annulé"}
                   </Badge>
-                  <span className="truncate text-muted-foreground">{p.email ?? p.reference}</span>
+                  <div className="flex min-w-0 flex-col">
+                    <span className="truncate text-muted-foreground">{p.email ?? p.reference}</span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {new Date(p.createdAt).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}
+                      {p.cardBrand && p.cardLast4 ? ` · ${p.cardBrand} •••• ${p.cardLast4}` : ""}
+                    </span>
+                  </div>
                 </div>
                 <span className="shrink-0 font-medium">{fmt(p.amountTotal)} {p.currency.toUpperCase()}</span>
               </div>
@@ -589,6 +781,8 @@ export default function Dashboard() {
   const { user } = useAuthUser();
   const { isPremium, isLoading: premiumLoading } = usePremium();
   const isAdmin = useIsAdmin();
+  const { signOut } = useAuth();
+  const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>("content");
 
   const email = user?.email ?? "";
@@ -620,6 +814,21 @@ export default function Dashboard() {
             <span className="hidden text-sm text-muted-foreground sm:block">
               {user?.name ?? user?.email ?? "Membre"}
             </span>
+            <Button
+              variant="outline"
+              size="sm"
+              className="cursor-pointer"
+              onClick={async () => {
+                try {
+                  await signOut();
+                  navigate("/");
+                } catch {
+                  toast.error("Déconnexion impossible.");
+                }
+              }}
+            >
+              Déconnexion
+            </Button>
           </div>
         </div>
       </header>

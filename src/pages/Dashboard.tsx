@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadStripe, type Stripe, type StripeElementsOptions } from "@stripe/stripe-js";
 import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
-import { useAction, useMutation, useQueries, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { toast } from "sonner";
@@ -25,10 +25,10 @@ import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 
-// Load Stripe.js once for the whole page.
-const stripePromise = loadStripe(
-  (import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY as string) ?? "",
-);
+// Load Stripe.js once for the whole page — only when a publishable key is configured,
+// otherwise loadStripe("") throws "You used an empty string".
+const publishableKey = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY as string | undefined;
+const stripePromise = publishableKey ? loadStripe(publishableKey) : null;
 
 // ---------------------------------------------------------------- helpers
 
@@ -184,6 +184,17 @@ function CheckoutForm({
 }
 
 function StripeCheckout({ email, onDone, onCancel }: { email: string; onDone: () => void; onCancel: () => void }) {
+  if (!publishableKey) {
+    return (
+      <div className="flex flex-col gap-4 py-4 text-center">
+        <p className="text-sm text-destructive">
+          Le paiement par carte n'est pas configuré : la clé publiable Stripe (VITE_STRIPE_PUBLISHABLE_KEY) est manquante.
+        </p>
+        <Button variant="outline" onClick={onCancel} className="cursor-pointer">Fermer</Button>
+      </div>
+    );
+  }
+
   const createIntent = useAction(api.stripe.createPaymentIntent);
   const user = useQuery(api.users.currentUser);
   const [clientSecret, setClientSecret] = useState<string | null>(null);
@@ -353,21 +364,10 @@ function VideoGrid({ isPremium }: { isPremium: boolean }) {
   const [playing, setPlaying] = useState<{ id: string; title: string } | null>(null);
   const playingVideo = videos?.find((v) => v._id === playing?.id) ?? null;
 
-  // Batch-fetch media URLs for all videos at once.
-  const urlQueries = useQueries(
-    useMemo(() => {
-      const map: Record<
-        string,
-        { query: typeof api.videos.getVideoUrl; args: { storageId: Id<"_storage"> } }
-      > = {};
-      if (!isPremium) return map;
-      for (const video of videos ?? []) {
-        const sid = video.thumbStorageId ?? video.storageId;
-        if (sid) map[video._id] = { query: api.videos.getVideoUrl, args: { storageId: sid } };
-      }
-      return map;
-    }, [videos, isPremium]),
-  );
+  // Single batched query returning signed media URLs for every video
+  // (the server handles premium/free-tier gating itself).
+  const mediaUrls = useQuery(api.videos.getMediaUrls);
+  const playingVideoFileUrl = playing ? mediaUrls?.[playing.id]?.videoUrl : undefined;
 
   const open = (id: string, title: string) => {
     if (!isPremium) {
@@ -378,12 +378,6 @@ function VideoGrid({ isPremium }: { isPremium: boolean }) {
   };
 
   // The player always needs the real video file, not the thumbnail.
-  const playingVideoFileUrl = useQuery(
-    api.videos.getVideoUrl,
-    playing && isPremium && playingVideo?.storageId
-      ? { storageId: playingVideo.storageId }
-      : "skip",
-  );
 
   if (videos === undefined) {
     return (
@@ -406,7 +400,7 @@ function VideoGrid({ isPremium }: { isPremium: boolean }) {
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {videos.map((video) => {
-        const thumbUrl = urlQueries[video._id] as string | undefined;
+        const thumb = mediaUrls?.[video._id]?.thumbUrl;
         return (
           <button
             key={video._id}
@@ -415,9 +409,9 @@ function VideoGrid({ isPremium }: { isPremium: boolean }) {
             className="group relative overflow-hidden rounded-xl border border-border/70 bg-card text-left transition-colors hover:border-primary/40"
           >
             <div className="relative aspect-video w-full overflow-hidden">
-              {thumbUrl ? (
+              {thumb ? (
                 <img
-                  src={thumbUrl}
+                  src={thumb}
                   alt={video.title}
                   className={cn("h-full w-full object-cover", !isPremium && "blurred-thumb")}
                 />

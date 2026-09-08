@@ -25,10 +25,32 @@ import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 
-// Load Stripe.js once for the whole page — only when a publishable key is configured,
-// otherwise loadStripe("") throws "You used an empty string".
-const publishableKey = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY as string | undefined;
-const stripePromise = publishableKey ? loadStripe(publishableKey) : null;
+// Stripe.js is loaded via loadStripe() inside StripeCheckout — only once a
+// publishable key has been fetched from the backend (convex/stripeConfig.ts), so we
+// never call loadStripe("") which would throw "You used an empty string".
+
+/**
+ * Hook returning the Stripe publishable key exposed by the server (never the secret).
+ * isLoading = still fetching · null key = not configured server-side.
+ */
+function useStripeConfig() {
+  const config = useQuery(api.stripeConfig.get);
+  return {
+    publishableKey: config?.publishableKey ?? null,
+    serverConfigured: config?.configured ?? null,
+    isLoading: config === undefined,
+  };
+}
+
+const stripePromiseCache = new Map<string, Promise<Stripe | null>>();
+function getStripePromise(key: string): Promise<Stripe | null> {
+  let promise = stripePromiseCache.get(key);
+  if (!promise) {
+    promise = loadStripe(key);
+    stripePromiseCache.set(key, promise);
+  }
+  return promise;
+}
 
 // ---------------------------------------------------------------- helpers
 
@@ -184,28 +206,24 @@ function CheckoutForm({
 }
 
 function StripeCheckout({ email, onDone, onCancel }: { email: string; onDone: () => void; onCancel: () => void }) {
-  if (!publishableKey) {
-    return (
-      <div className="flex flex-col gap-4 py-4 text-center">
-        <p className="text-sm text-destructive">
-          Le paiement par carte n'est pas configuré : la clé publiable Stripe (VITE_STRIPE_PUBLISHABLE_KEY) est manquante.
-        </p>
-        <Button variant="outline" onClick={onCancel} className="cursor-pointer">Fermer</Button>
-      </div>
-    );
-  }
-
-  const createIntent = useAction(api.stripe.createPaymentIntent);
+  // Hooks are always called first, in the same order — early returns come after.
+  const { publishableKey, serverConfigured, isLoading: configLoading } = useStripeConfig();
   const user = useQuery(api.users.currentUser);
+  const createIntent = useAction(api.stripe.createPaymentIntent);
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [reference, setReference] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const created = useRef(false);
 
+  const stripePromise = useMemo(
+    () => (publishableKey ? getStripePromise(publishableKey) : null),
+    [publishableKey],
+  );
+
   useEffect(() => {
-    if (created.current) return;
+    if (!publishableKey || created.current || !user) return;
     created.current = true;
-    createIntent({ email: email || undefined, userId: user?._id })
+    createIntent({ email: email || undefined, userId: user._id })
       .then((res) => {
         if (res.ok) {
           setClientSecret(res.clientSecret);
@@ -215,12 +233,32 @@ function StripeCheckout({ email, onDone, onCancel }: { email: string; onDone: ()
         }
       })
       .catch(() => setError("Impossible de démarrer le paiement. Réessaie."));
-  }, [createIntent, email, user?._id]);
+  }, [publishableKey, createIntent, email, user]);
 
   const options = useMemo<StripeElementsOptions>(
     () => ({ clientSecret: clientSecret ?? "", appearance: { theme: "night" } }),
     [clientSecret],
   );
+
+  if (configLoading) {
+    return (
+      <div className="flex items-center justify-center py-10">
+        <Loader2 className="size-6 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
+  if (!publishableKey || !serverConfigured) {
+    return (
+      <div className="flex flex-col gap-4 py-4 text-center">
+        <p className="text-sm text-destructive">
+          Le paiement par carte n'est pas encore activé : ajoute les clés Stripe (STRIPE_SECRET_KEY et
+          STRIPE_PUBLISHABLE_KEY) dans les réglages de l'application. En attendant, utilise le mode démo ci-dessous.
+        </p>
+        <Button variant="outline" onClick={onCancel} className="cursor-pointer">Fermer</Button>
+      </div>
+    );
+  }
 
   if (error) {
     return (

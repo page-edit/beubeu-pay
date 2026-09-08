@@ -17,6 +17,7 @@ import type * as guards from "../guards.js";
 import type * as http from "../http.js";
 import type * as payments from "../payments.js";
 import type * as stripe from "../stripe.js";
+import type * as stripeConfig from "../stripeConfig.js";
 import type * as users from "../users.js";
 import type * as videos from "../videos.js";
 
@@ -36,6 +37,7 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   payments: typeof payments;
   stripe: typeof stripe;
+  stripeConfig: typeof stripeConfig;
   users: typeof users;
   videos: typeof videos;
 }>;

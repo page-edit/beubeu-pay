@@ -112,6 +112,30 @@
   --sidebar-ring: oklch(0.556 0 0);
 }
 
+/* Beubeuland theme */
+.beubeu-grid {
+  background-image:
+    linear-gradient(rgba(168, 85, 247, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(168, 85, 247, 0.07) 1px, transparent 1px);
+  background-size: 44px 44px;
+}
+.beubeu-glow {
+  background:
+    radial-gradient(600px circle at 15% 0%, rgba(168, 85, 247, 0.16), transparent 60%),
+    radial-gradient(700px circle at 85% 20%, rgba(236, 72, 153, 0.1), transparent 60%),
+    radial-gradient(500px circle at 50% 100%, rgba(34, 211, 238, 0.07), transparent 60%);
+}
+.text-glow {
+  text-shadow: 0 0 24px rgba(168, 85, 247, 0.45);
+}
+.blurred-thumb {
+  filter: blur(14px) saturate(0.8);
+  transform: scale(1.1);
+}
+.lock-overlay {
+  background: radial-gradient(circle at 50% 45%, rgba(24, 12, 34, 0.1) 0%, rgba(12, 6, 20, 0.88) 75%);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

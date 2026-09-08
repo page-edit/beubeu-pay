@@ -8,10 +8,16 @@
  * @module
  */
 
+import type * as admin from "../admin.js";
 import type * as auth from "../auth.js";
 import type * as auth_emailOtp from "../auth/emailOtp.js";
+import type * as demoPayments from "../demoPayments.js";
+import type * as forum from "../forum.js";
 import type * as http from "../http.js";
+import type * as payments from "../payments.js";
+import type * as stripe from "../stripe.js";
 import type * as users from "../users.js";
+import type * as videos from "../videos.js";
 
 import type {
   ApiFromModules,
@@ -20,10 +26,16 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  admin: typeof admin;
   auth: typeof auth;
   "auth/emailOtp": typeof auth_emailOtp;
+  demoPayments: typeof demoPayments;
+  forum: typeof forum;
   http: typeof http;
+  payments: typeof payments;
+  stripe: typeof stripe;
   users: typeof users;
+  videos: typeof videos;
 }>;
 
 /**

@@ -1,47 +1,57 @@
-import { authTables } from "@convex-dev/auth/server";
 import { defineSchema, defineTable } from "convex/server";
-import { Infer, v } from "convex/values";
+import { v } from "convex/values";
+import { authTables } from "@convex-dev/auth/server";
 
-// default user roles. can add / remove based on the project as needed
-export const ROLES = {
-  ADMIN: "admin",
-  USER: "user",
-  MEMBER: "member",
-} as const;
+export default defineSchema({
+  ...authTables,
 
-export const roleValidator = v.union(
-  v.literal(ROLES.ADMIN),
-  v.literal(ROLES.USER),
-  v.literal(ROLES.MEMBER),
-);
-export type Role = Infer<typeof roleValidator>;
+  users: defineTable({
+    name: v.optional(v.string()),
+    image: v.optional(v.string()),
+    email: v.optional(v.string()),
+    emailVerificationTime: v.optional(v.number()),
+    isAnonymous: v.optional(v.boolean()),
+    role: v.optional(v.string()), // "admin" | "user"
+    premiumUntil: v.optional(v.number()),
+  }),
 
-const schema = defineSchema(
-  {
-    // default auth tables using convex auth.
-    ...authTables, // do not remove or modify
+  videos: defineTable({
+    title: v.string(),
+    storageId: v.optional(v.id("_storage")),
+    thumbStorageId: v.optional(v.id("_storage")),
+    mimeType: v.optional(v.string()),
+    size: v.optional(v.number()),
+    durationSec: v.optional(v.number()),
+    city: v.optional(v.string()),
+    status: v.optional(v.string()), // "pending" | "published" | "removed"
+    createdAt: v.number(),
+  }).index("by_status_created", ["status", "createdAt"]),
 
-    // the users table is the default users table that is brought in by the authTables
-    users: defineTable({
-      name: v.optional(v.string()), // name of the user. do not remove
-      image: v.optional(v.string()), // image of the user. do not remove
-      email: v.optional(v.string()), // email of the user. do not remove
-      emailVerificationTime: v.optional(v.number()), // email verification time. do not remove
-      isAnonymous: v.optional(v.boolean()), // is the user anonymous. do not remove
+  payments: defineTable({
+    provider: v.string(), // "stripe" | "demo"
+    reference: v.string(), // payment intent id / demo id
+    sessionId: v.optional(v.id("authSessions")),
+    userId: v.optional(v.id("users")),
+    email: v.optional(v.string()),
+    amountTotal: v.number(), // cents
+    currency: v.string(),
+    status: v.string(), // "succeeded" | "failed" | "canceled"
+    cardBrand: v.optional(v.string()),
+    cardLast4: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index("by_reference", ["reference"])
+    .index("by_created", ["createdAt"]),
 
-      role: v.optional(roleValidator), // role of the user. do not remove
-    }).index("email", ["email"]), // index for the email. do not remove or modify
+  forumPosts: defineTable({
+    city: v.string(),
+    authorName: v.string(),
+    body: v.string(),
+    createdAt: v.number(),
+  }).index("by_city_created", ["city", "createdAt"]),
 
-    // add other tables here
-
-    // tableName: defineTable({
-    //   ...
-    //   // table fields
-    // }).index("by_field", ["field"])
-  },
-  {
-    schemaValidation: false,
-  },
-);
-
-export default schema;
+  settings: defineTable({
+    key: v.string(),
+    value: v.any(),
+  }).index("by_key", ["key"]),
+});

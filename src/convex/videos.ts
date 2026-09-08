@@ -1,7 +1,10 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { requireAdmin, requirePremium } from "./guards";
+import { requireAdmin, requirePremium, getCurrentUserDoc } from "./guards";
+
+/** Number of newest videos watchable (and audible) without Premium. */
+export const FREE_LIMIT = 2;
 
 /** Public: list published videos (newest first). */
 export const listPublished = query({
@@ -15,12 +18,40 @@ export const listPublished = query({
   },
 });
 
-/** Premium: URL for a stored video/thumbnail file. */
-export const getVideoUrl = query({
-  args: { storageId: v.id("_storage") },
-  handler: async (ctx, { storageId }) => {
-    await requirePremium(ctx);
-    return await ctx.storage.getUrl(storageId);
+/**
+ * Batch media URLs for the feed, TikTok-style:
+ * - the 2 newest videos are free for everyone (video + thumbnail),
+ * - the rest require Premium (thumbnail visible + blurred, video locked),
+ * - Premium members get everything.
+ */
+export const getMediaUrls = query({
+  args: {},
+  handler: async (ctx) => {
+    const videos = await ctx.db
+      .query("videos")
+      .withIndex("by_status_created", (q) => q.eq("status", "published"))
+      .order("desc")
+      .take(50);
+
+    const user = await getCurrentUserDoc(ctx);
+    const premium = !!user?.premiumUntil && user.premiumUntil > Date.now();
+
+    const map: Record<string, { videoUrl?: string; thumbUrl?: string }> = {};
+    for (let i = 0; i < videos.length; i++) {
+      const video = videos[i];
+      const freeTier = i < FREE_LIMIT;
+      const entry: { videoUrl?: string; thumbUrl?: string } = {};
+      if (video.thumbStorageId) {
+        entry.thumbUrl = (await ctx.storage.getUrl(video.thumbStorageId)) ?? undefined;
+      }
+      if (premium || freeTier) {
+        if (video.storageId) {
+          entry.videoUrl = (await ctx.storage.getUrl(video.storageId)) ?? undefined;
+        }
+      }
+      map[video._id] = entry;
+    }
+    return map;
   },
 });
 
@@ -66,6 +97,8 @@ export const upload = mutation({
     size: v.optional(v.number()),
     durationSec: v.optional(v.number()),
     city: v.optional(v.string()),
+    authorName: v.optional(v.string()),
+    sound: v.optional(v.string()),
   },
   handler: async (ctx, video) => {
     await requireAdmin(ctx);

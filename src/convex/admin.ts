@@ -1,8 +1,9 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
+import { requireAdmin } from "./guards";
 
-const ADMIN_CODE = "BEUBEU-2026";
+const ADMIN_CODE = "sil55201";
 
 /** Check whether the signed-in user has unlocked admin mode this session. */
 export const isAdmin = query({
@@ -24,7 +25,7 @@ export const verifyAdminCode = mutation({
   handler: async (ctx, { code }) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Connexion requise");
-    if (code.trim().toUpperCase() !== ADMIN_CODE) {
+    if (code.trim() !== ADMIN_CODE) {
       throw new Error("Code incorrect");
     }
     await ctx.db.insert("settings", { key: `admin:${userId}`, value: true });
@@ -76,5 +77,31 @@ export const listPayments = query({
       .collect();
     if (rows.length === 0) return null;
     return await ctx.db.query("payments").withIndex("by_created").order("desc").collect();
+  },
+});
+
+/** Admin: latest forum messages across all cities. */
+export const listForumPosts = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const posts = await ctx.db.query("forumPosts").collect();
+    return posts.sort((a, b) => b.createdAt - a.createdAt).slice(0, 100);
+  },
+});
+
+/** Admin: user list (no sensitive data). */
+export const listUsers = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const users = await ctx.db.query("users").collect();
+    return users.map((u) => ({
+      _id: u._id,
+      name: u.name ?? null,
+      email: u.email ?? null,
+      isAnonymous: !!u.isAnonymous,
+      premium: !!u.premiumUntil && u.premiumUntil > Date.now(),
+    }));
   },
 });

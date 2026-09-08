@@ -23,6 +23,8 @@ export default defineSchema({
     size: v.optional(v.number()),
     durationSec: v.optional(v.number()),
     city: v.optional(v.string()),
+    authorName: v.optional(v.string()),
+    sound: v.optional(v.string()),
     status: v.optional(v.string()), // "pending" | "published" | "removed"
     createdAt: v.number(),
   }).index("by_status_created", ["status", "createdAt"]),

@@ -6,36 +6,16 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/use-auth";
-import { useNavigate } from "react-router";
-import { Loader2, Lock, Upload } from "lucide-react";
+import { Loader2 } from "lucide-react";
 
 // ==================================================================
-// Original Beubeuland constants (same sources as the original HTML)
+// Original Beubeuland constants
 // ==================================================================
-const VIDEOS_JSON_URL =
-  "https://raw.githubusercontent.com/page-edit/Beubeu-land/main/videos.json";
+const FREE_LIMIT = 2;
 const DEV_CODE = "sil55201";
-
-type RemoteVideo = {
-  id: number;
-  title: string;
-  description?: string;
-  videoUrl?: string;
-  fileType?: string;
-  authorName?: string;
-  created_at?: string;
-};
-
-type LocalVideo = {
-  key: string;
-  title: string;
-  storageId: Id<"_storage">;
-  thumbStorageId?: Id<"_storage">;
-  mimeType?: string;
-  size?: number;
-  authorName: string;
-  createdAt: number;
-};
+const MODELS_URL = "https://page-edit.github.io/Exclus/";
+const TELEGRAM_URL = "https://t.me/access135";
+const CITIES = ["Bruxelles", "Liège", "Charleroi", "Namur", "Gand", "Anvers", "Bruges"];
 
 type FeedVideo = {
   key: string;
@@ -45,15 +25,71 @@ type FeedVideo = {
   sound: string;
   videoUrl?: string;
   createdLabel: string;
-  locked: boolean;
 };
-
-const CITIES = ["Bruxelles", "Liège", "Charleroi", "Namur", "Gand", "Anvers", "Bruges"];
 
 /** Format seconds as m:ss (original `time()` helper). */
 function fmtTime(s: number): string {
   if (!isFinite(s)) return "0:00";
   return Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+}
+
+// ------------------------------------------------------------------
+// LocalStorage helpers (likes / favoris / abonnements / commentaires)
+// — same keys and behaviour as the original HTML app.
+// ------------------------------------------------------------------
+function readMap(key: string): Record<string, true> {
+  try {
+    return JSON.parse(localStorage.getItem(key) || "{}");
+  } catch {
+    return {};
+  }
+}
+function writeMap(key: string, map: Record<string, true>) {
+  try {
+    localStorage.setItem(key, JSON.stringify(map));
+  } catch {
+    /* ignore */
+  }
+}
+function toggleInMap(key: string, id: string): boolean {
+  const map = readMap(key);
+  if (map[id]) delete map[id];
+  else map[id] = true;
+  writeMap(key, map);
+  return !!map[id];
+}
+
+const LIKES_KEY = "beubeuland_likes";
+const SAVED_KEY = "beubeuland_saved";
+const FOLLOWING_KEY = "beubeuland_following";
+const commentsKey = (id: string) => `beubeuland_comments_${id}`;
+
+type Comment = { text: string; author: string; date: string };
+
+function getComments(id: string): Comment[] {
+  try {
+    return JSON.parse(localStorage.getItem(commentsKey(id)) || "[]");
+  } catch {
+    return [];
+  }
+}
+function addComment(id: string, text: string) {
+  const list = getComments(id);
+  list.push({
+    text,
+    author: "Moi",
+    date: new Date().toLocaleString("fr-FR", {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+  });
+  try {
+    localStorage.setItem(commentsKey(id), JSON.stringify(list));
+  } catch {
+    /* ignore */
+  }
 }
 
 // ------------------------------------------------------------------
@@ -127,18 +163,24 @@ function CheckoutForm({
       onDone();
       return;
     }
-    if (paymentIntent && (paymentIntent.status === "requires_action" || paymentIntent.status === "processing")) {
+    if (
+      paymentIntent &&
+      (paymentIntent.status === "requires_action" || paymentIntent.status === "processing")
+    ) {
       setAwaiting3ds(true);
       const ok = await pollStatus(reference);
       setAwaiting3ds(false);
-      if (ok) onDone();
-      else toast.error("Paiement non confirmé. Réessaie.");
+      if (ok) {
+        onDone();
+        return;
+      }
+      toast.error("Paiement non confirmé. Réessaie.");
     }
     setSubmitting(false);
   };
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+    <form onSubmit={handleSubmit} className="flex flex-col gap-3" style={{ textAlign: "left" }}>
       {awaiting3ds && (
         <div className="flex items-center gap-2 rounded-lg border border-orange-500/30 bg-orange-500/10 px-3 py-2 text-sm text-orange-400">
           <Loader2 className="size-4 animate-spin" />
@@ -175,8 +217,8 @@ function StripeCheckout({
 }) {
   // Hooks are always called first, in the same order — early returns come after.
   const { publishableKey, serverConfigured, isLoading: configLoading } = useStripeConfig();
+  const { user, isLoading: authLoading } = useAuth();
   const createIntent = useAction(api.stripe.createPaymentIntent);
-  const { user } = useAuth();
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [reference, setReference] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -188,7 +230,7 @@ function StripeCheckout({
   );
 
   useEffect(() => {
-    if (!publishableKey || created.current || !user) return;
+    if (!publishableKey || authLoading || created.current || !user) return;
     created.current = true;
     createIntent({ email: email || undefined, userId: user._id })
       .then((res) => {
@@ -200,14 +242,14 @@ function StripeCheckout({
         }
       })
       .catch(() => setError("Impossible de démarrer le paiement. Réessaie."));
-  }, [publishableKey, createIntent, email, user]);
+  }, [publishableKey, authLoading, createIntent, email, user]);
 
   const options = useMemo<StripeElementsOptions>(
     () => ({ clientSecret: clientSecret ?? "", appearance: { theme: "night" } }),
     [clientSecret],
   );
 
-  if (configLoading) {
+  if (configLoading || authLoading) {
     return (
       <div className="flex items-center justify-center py-10">
         <Loader2 className="size-6 animate-spin text-zinc-400" />
@@ -220,8 +262,8 @@ function StripeCheckout({
       <div className="flex flex-col items-center gap-4 py-4 text-center">
         <i className="fa-solid fa-triangle-exclamation text-2xl text-orange-500" />
         <p className="text-sm text-zinc-300">
-          Le paiement par carte n'est pas encore activé : les clés Stripe doivent être ajoutées dans les
-          réglages de l'application.
+          Le paiement par carte n'est pas encore activé : les clés Stripe doivent être ajoutées dans
+          les réglages de l'application.
         </p>
         <button className="orange-btn" onClick={onCancel}>
           Fermer
@@ -257,35 +299,40 @@ function StripeCheckout({
 }
 
 // ------------------------------------------------------------------
-// Original slide (TikTok-style) — one video with actions, controls, lock
+// Original slide (TikTok-style) — video, actions, controls, lock
 // ------------------------------------------------------------------
 function Slide({
   video,
   index,
-  isPremium,
-  autoplay,
+  locked,
+  feedEl,
   onUnlockClick,
-  registerRef,
 }: {
   video: FeedVideo;
   index: number;
-  isPremium: boolean;
-  autoplay: boolean;
+  locked: boolean;
+  feedEl: HTMLDivElement | null;
   onUnlockClick: () => void;
-  registerRef: (key: string, el: HTMLVideoElement | null) => void;
 }) {
+  const articleRef = useRef<HTMLElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [visible, setVisible] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(true);
   const [progress, setProgress] = useState(0);
   const [timeLabel, setTimeLabel] = useState("0:00 / 0:00");
-  const [liked, setLiked] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [liked, setLiked] = useState(() => !!readMap(LIKES_KEY)[video.key]);
+  const [saved, setSaved] = useState(() => !!readMap(SAVED_KEY)[video.key]);
+  const [following, setFollowing] = useState(() => !!readMap(FOLLOWING_KEY)[video.authorName]);
   const [burst, setBurst] = useState(0);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [comments, setComments] = useState<Comment[]>(() => getComments(video.key));
+  const [commentInput, setCommentInput] = useState("");
   const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const likeCount = 40 + ((index * 7) % 840) + (liked ? 1 : 0);
   const discRunning = playing && !muted;
+  const marquee = video.sound + " \u00a0•\u00a0 " + video.sound;
 
   const togglePlay = useCallback(() => {
     const el = videoRef.current;
@@ -295,18 +342,16 @@ function Slide({
   }, []);
 
   const doLike = useCallback(() => {
-    setLiked((prev) => {
-      const next = !prev;
-      if (next) setBurst((b) => b + 1);
-      return next;
-    });
-  }, []);
+    const next = toggleInMap(LIKES_KEY, video.key);
+    setLiked(next);
+    if (next) setBurst((b) => b + 1);
+  }, [video.key]);
 
   const onVideoClick = () => {
     if (tapTimer.current) {
       clearTimeout(tapTimer.current);
       tapTimer.current = null;
-      doLike();
+      doLike(); // double-tap = j'aime (comme TikTok)
       return;
     }
     tapTimer.current = setTimeout(() => {
@@ -321,30 +366,50 @@ function Slide({
     };
   }, []);
 
-  // Autoplay/pause according to visibility (TikTok behaviour)
+  // Autoplay when the slide is visible in the feed (TikTok behaviour)
+  useEffect(() => {
+    const el = articleRef.current;
+    if (!el || !feedEl) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => setVisible(entry.intersectionRatio >= 0.65));
+      },
+      { root: feedEl, threshold: [0.65] },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [feedEl]);
+
   useEffect(() => {
     const el = videoRef.current;
-    if (!el || video.locked) return;
-    if (autoplay) {
+    if (!el || locked) return;
+    if (visible) {
       void el.play().catch(() => {});
     } else {
       el.pause();
     }
-  }, [autoplay, video.locked]);
+  }, [visible, locked]);
 
-  const marquee = video.sound + " \u00a0•\u00a0 " + video.sound;
+  const openComments = () => {
+    setComments(getComments(video.key));
+    setCommentsOpen(true);
+  };
+  const sendComment = () => {
+    const text = commentInput.trim();
+    if (!text) return;
+    addComment(video.key, text);
+    setComments(getComments(video.key));
+    setCommentInput("");
+  };
 
   return (
-    <article className={"slide" + (video.locked ? " locked" : "")}>
+    <article ref={articleRef} className={"slide" + (locked ? " locked" : "")}>
       <video
-        ref={(el) => {
-          videoRef.current = el;
-          registerRef(video.key, el);
-        }}
+        ref={videoRef}
         playsInline
         loop
         muted={muted}
-        preload={video.locked ? "none" : "metadata"}
+        preload={locked ? "none" : "metadata"}
         src={video.videoUrl}
         onClick={onVideoClick}
         onPlay={() => setPlaying(true)}
@@ -357,6 +422,7 @@ function Slide({
           }
         }}
         onLoadedMetadata={(e) => setTimeLabel("0:00 / " + fmtTime(e.currentTarget.duration))}
+        onError={() => setTimeLabel("Vidéo indisponible")}
       />
       <div className="shade" />
 
@@ -380,7 +446,7 @@ function Slide({
         </div>
       </div>
 
-      {!video.locked && (
+      {!locked && (
         <>
           {burst > 0 && (
             <div key={burst} className="heart-burst" aria-hidden>
@@ -392,10 +458,14 @@ function Slide({
               className="action avatar-btn"
               type="button"
               title={"Suivre @" + video.authorName}
-              onClick={() => toast.success("Abonnements bientôt disponibles !")}
+              onClick={() => {
+                const next = toggleInMap(FOLLOWING_KEY, video.authorName);
+                setFollowing(next);
+                toast.success(next ? "Tu suis @" + video.authorName : "Tu ne suis plus @" + video.authorName);
+              }}
             >
               <span>{video.authorName.charAt(0).toUpperCase()}</span>
-              <span className="plus">+</span>
+              <span className="plus">{following ? <i className="fa-solid fa-check" /> : "+"}</span>
             </button>
             <button
               className={"action like-btn" + (liked ? " liked" : "")}
@@ -406,22 +476,18 @@ function Slide({
               <i className="fa-solid fa-heart" />
               <span className="count">{likeCount}</span>
             </button>
-            <button
-              className="action comment-btn"
-              type="button"
-              title="Commentaires"
-              onClick={() => toast("Les commentaires arrivent bientôt.")}
-            >
+            <button className="action comment-btn" type="button" title="Commentaires" onClick={openComments}>
               <i className="fa-solid fa-comment-dots" />
-              <span className="count">0</span>
+              <span className="count">{comments.length}</span>
             </button>
             <button
               className={"action bookmark-btn" + (saved ? " saved" : "")}
               type="button"
               title="Favoris"
               onClick={() => {
-                setSaved((s) => !s);
-                toast.success(saved ? "Retiré des favoris" : "Ajouté aux favoris");
+                const next = toggleInMap(SAVED_KEY, video.key);
+                setSaved(next);
+                toast.success(next ? "Ajouté aux favoris" : "Retiré des favoris");
               }}
             >
               <i className="fa-solid fa-bookmark" />
@@ -476,7 +542,7 @@ function Slide({
         </>
       )}
 
-      {video.locked && (
+      {locked && (
         <div className="lock-layer">
           <div className="lock-card">
             <i className="fa-solid fa-lock" />
@@ -487,6 +553,56 @@ function Slide({
             </p>
             <button className="orange-btn unlock" type="button" onClick={onUnlockClick}>
               <i className="fa-solid fa-unlock" /> Débloquer les vidéos
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Panneau de commentaires (bottom sheet type TikTok) */}
+      {commentsOpen && (
+        <div
+          className="comments-sheet show"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setCommentsOpen(false);
+          }}
+        >
+          <div className="comments-head">
+            <h2>
+              <span>{comments.length}</span> commentaires
+            </h2>
+            <button className="x" onClick={() => setCommentsOpen(false)}>
+              <i className="fa-solid fa-xmark" />
+            </button>
+          </div>
+          <div className="comments-list">
+            {comments.length === 0 && (
+              <div className="admin-empty">Aucun commentaire. Sois le premier !</div>
+            )}
+            {comments.map((c, i) => (
+              <div key={i} className="comment">
+                <div className="c-head">
+                  <span>@{c.author}</span>
+                  <time>{c.date}</time>
+                </div>
+                <div className="c-text">{c.text}</div>
+              </div>
+            ))}
+          </div>
+          <div className="comments-input">
+            <input
+              type="text"
+              placeholder="Ajouter un commentaire…"
+              autoComplete="off"
+              value={commentInput}
+              onChange={(e) => setCommentInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") sendComment();
+              }}
+            />
+            <button type="button" aria-label="Envoyer" onClick={sendComment}>
+              <i className="fa-solid fa-paper-plane" />
             </button>
           </div>
         </div>
@@ -589,7 +705,10 @@ function ForumModal({ open, onClose }: { open: boolean; onClose: () => void }) {
 
   return (
     <div className="modal show" role="dialog" aria-modal="true">
-      <div className="modal-box" style={{ maxWidth: 520, maxHeight: "88vh", display: "flex", flexDirection: "column" }}>
+      <div
+        className="modal-box"
+        style={{ maxWidth: 520, maxHeight: "88vh", display: "flex", flexDirection: "column" }}
+      >
         <div className="modal-head">
           <h2>
             <i className="fa-solid fa-comments" style={{ color: "#f97316" }} /> Forum Premium
@@ -599,11 +718,7 @@ function ForumModal({ open, onClose }: { open: boolean; onClose: () => void }) {
           </button>
         </div>
         <label htmlFor="forumCity">Ville</label>
-        <select
-          id="forumCity"
-          value={city}
-          onChange={(e) => setCity(e.target.value)}
-        >
+        <select id="forumCity" value={city} onChange={(e) => setCity(e.target.value)}>
           {CITIES.map((c) => (
             <option key={c}>{c}</option>
           ))}
@@ -797,7 +912,12 @@ function UploadModal({
             src={previewUrl}
           />
         )}
-        <button className="orange-btn" style={{ marginTop: 17 }} onClick={() => void handleSave()} disabled={uploading}>
+        <button
+          className="orange-btn"
+          style={{ marginTop: 17 }}
+          onClick={() => void handleSave()}
+          disabled={uploading}
+        >
           {uploading ? (
             <>
               <Loader2 className="size-4 animate-spin" /> Enregistrement…
@@ -813,6 +933,305 @@ function UploadModal({
           automatique.
         </p>
       </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------
+// Page Modèles (original iframe page)
+// ------------------------------------------------------------------
+function ModelsPage({ open, onClose }: { open: boolean; onClose: () => void }) {
+  if (!open) return null;
+  return (
+    <div className="models-page show" role="dialog" aria-modal="true">
+      <div className="models-head">
+        <div>
+          <h1>
+            <i className="fa-solid fa-star" style={{ color: "#f97316" }} /> Modèles
+          </h1>
+          <p>Découvre les profils disponibles</p>
+        </div>
+        <button className="admin-close" type="button" onClick={onClose}>
+          <i className="fa-solid fa-arrow-left" /> Retour
+        </button>
+      </div>
+      <div className="models-frame-wrap">
+        <iframe
+          className="models-frame"
+          src={MODELS_URL}
+          title="Modèles Beubeuland"
+          loading="lazy"
+          referrerPolicy="strict-origin-when-cross-origin"
+        />
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------
+// Main page — original app shell
+// ------------------------------------------------------------------
+type Tab = "foryou" | "following";
+
+export default function Landing() {
+  // Invisible anonymous session (like the original Firebase signInAnonymously):
+  // no account creation is asked of the visitor, it just lets the platform
+  // remember Premium access and record payments.
+  const { isLoading: authLoading, isAuthenticated, signIn } = useAuth();
+
+  const published = useQuery(api.videos.listPublished);
+  const mediaUrls = useQuery(api.videos.getMediaUrls);
+  const premium = useQuery(api.payments.myPremium);
+  const isPremium = premium === true;
+
+  const [ageOk, setAgeOk] = useState(false);
+  const [tab, setTab] = useState<Tab>("foryou");
+  const [paywallOpen, setPaywallOpen] = useState(false);
+  const [forumOpen, setForumOpen] = useState(false);
+  const [modelsOpen, setModelsOpen] = useState(false);
+  const [devOpen, setDevOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [devCode, setDevCode] = useState("");
+  const verifyAdminCode = useMutation(api.admin.verifyAdminCode);
+  const [feedEl, setFeedEl] = useState<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!authLoading && !isAuthenticated) {
+      void signIn("anonymous").catch(() => {});
+    }
+  }, [authLoading, isAuthenticated, signIn]);
+
+  const feedVideos = useMemo<FeedVideo[]>(() => {
+    if (!published) return [];
+    return published.map((v) => ({
+      key: v._id,
+      title: v.title,
+      authorName: v.authorName ?? "beubeuland",
+      caption: v.title,
+      sound: v.sound ?? "son original — beubeuland",
+      videoUrl: mediaUrls?.[v._id]?.videoUrl,
+      createdLabel: new Date(v.createdAt).toLocaleDateString("fr-FR"),
+    }));
+  }, [published, mediaUrls]);
+
+  const visibleVideos = useMemo(() => {
+    if (tab === "following") {
+      const following = readMap(FOLLOWING_KEY);
+      return feedVideos.filter((v) => following[v.authorName]);
+    }
+    return feedVideos;
+  }, [feedVideos, tab]);
+
+  const openPaywall = () => setPaywallOpen(true);
+  const onPaid = () => {
+    setPaywallOpen(false);
+    toast.success("Premium activé ! 🎉 Bienvenue sur Beubeuland.");
+  };
+
+  const checkDev = async () => {
+    if (devCode.trim() !== DEV_CODE) {
+      toast.error("Code incorrect");
+      return;
+    }
+    try {
+      await verifyAdminCode({ code: devCode.trim() });
+      toast.success("Mode admin activé");
+      setDevOpen(false);
+      setDevCode("");
+      setUploadOpen(true);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Code incorrect");
+    }
+  };
+
+  return (
+    <div className="beubeu-app">
+      {/* ---- Avertissement contenu adulte (original age gate) ---- */}
+      {!ageOk && (
+        <div className="age-gate" role="dialog" aria-modal="true">
+          <div className="age-card">
+            <div className="warning-icon">
+              <i className="fa-solid fa-triangle-exclamation" />
+            </div>
+            <h1>Avertissement contenu adulte</h1>
+            <p>
+              Cette plateforme peut contenir du contenu réservé aux adultes. L'accès est strictement
+              réservé aux personnes âgées d'au moins 18 ans.
+            </p>
+            <button className="orange-btn" type="button" onClick={() => setAgeOk(true)}>
+              <i className="fa-solid fa-check" /> J'ai 18 ans ou plus
+            </button>
+            <button className="age-leave" type="button" onClick={() => (window.location.href = "https://www.google.com")}>
+              Je n'ai pas 18 ans
+            </button>
+            <div className="legal">
+              En continuant, tu confirmes avoir l'âge légal requis dans ton pays.
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ---- Barre du haut (originale) ---- */}
+      <header className="topbar">
+        <div className="brand">
+          beubeu<span className="brand-badge">land</span>
+        </div>
+        <div className="top-actions">
+          <button className="top-btn" type="button" onClick={() => setModelsOpen(true)}>
+            <i className="fa-solid fa-star" /> Modèles
+          </button>
+          {isPremium && (
+            <button className="top-btn" type="button" onClick={() => setForumOpen(true)}>
+              <i className="fa-solid fa-comments" /> Forum
+            </button>
+          )}
+          <button className="top-btn" type="button" onClick={() => window.open(TELEGRAM_URL, "_blank", "noopener")}>
+            <i className="fa-brands fa-telegram" /> Telegram
+          </button>
+        </div>
+      </header>
+
+      {/* ---- Onglets « Pour toi / Abonnements » (comme TikTok) ---- */}
+      <nav className="tabs" aria-label="Fil d'actualité">
+        <button
+          className={"tab" + (tab === "foryou" ? " active" : "")}
+          type="button"
+          onClick={() => setTab("foryou")}
+        >
+          Pour toi
+        </button>
+        <button
+          className={"tab" + (tab === "following" ? " active" : "")}
+          type="button"
+          onClick={() => setTab("following")}
+        >
+          Abonnements
+        </button>
+      </nav>
+
+      {/* ---- Fil TikTok ---- */}
+      <main
+        className="feed"
+        ref={(el) => {
+          setFeedEl(el as HTMLDivElement | null);
+        }}
+      >
+        {feedVideos.length === 0 && (
+          <div style={{ padding: "40px 20px", textAlign: "center", color: "#a1a1aa" }}>
+            {published === undefined ? (
+              <Loader2 className="mx-auto size-6 animate-spin" />
+            ) : (
+              <>Aucune vidéo disponible pour le moment.</>
+            )}
+          </div>
+        )}
+
+        {tab === "following" && visibleVideos.length === 0 && feedVideos.length > 0 && (
+          <div style={{ padding: "40px 20px", textAlign: "center", color: "#71717a" }}>
+            <i
+              className="fa-solid fa-user-plus"
+              style={{ fontSize: 30, color: "#3f3f46", marginBottom: 12, display: "block" }}
+            />
+            Aucun abonnement pour l'instant.
+            <br />
+            <small>Appuie sur le bouton + d'un créateur pour le suivre.</small>
+          </div>
+        )}
+
+        {visibleVideos.map((video, index) => (
+          <Slide
+            key={video.key}
+            video={video}
+            index={index}
+            locked={!isPremium && index >= FREE_LIMIT}
+            feedEl={feedEl}
+            onUnlockClick={openPaywall}
+          />
+        ))}
+
+        {/* Fin de fil : carte de replay type TikTok */}
+        {tab === "foryou" && feedVideos.length > 0 && (
+          <article className="slide end-card">
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                height: "100%",
+                gap: 14,
+                textAlign: "center",
+                padding: 30,
+              }}
+            >
+              <i className="fa-solid fa-heart" style={{ fontSize: 44, color: "#fe2c55" }} />
+              <h2 style={{ margin: 0, fontSize: 18 }}>Tu es à jour !</h2>
+              <p style={{ margin: 0, color: "#a1a1aa", fontSize: 13, lineHeight: 1.5 }}>
+                Toutes les vidéos ont été visionnées.
+                <br />
+                Reviens plus tard ou regarde-les à nouveau.
+              </p>
+              <button
+                className="orange-btn"
+                type="button"
+                style={{ width: "auto", padding: "11px 18px" }}
+                onClick={() => feedEl?.scrollTo({ top: 0, behavior: "smooth" })}
+              >
+                <i className="fa-solid fa-rotate-left" /> Revoir depuis le début
+              </button>
+            </div>
+          </article>
+        )}
+      </main>
+
+      {/* ---- Bouton développeur (original « D ») ---- */}
+      <button id="devBtn" type="button" title="Mode développeur" onClick={() => setDevOpen(true)}>
+        D
+      </button>
+
+      {/* ---- Accès admin (code développeur) ---- */}
+      {devOpen && (
+        <div className="modal show" role="dialog" aria-modal="true">
+          <div className="modal-box" style={{ maxWidth: 340, textAlign: "center" }}>
+            <div className="modal-head">
+              <h2>
+                <i className="fa-solid fa-lock" style={{ color: "#f97316" }} /> Accès admin
+              </h2>
+              <button className="x" onClick={() => setDevOpen(false)}>
+                <i className="fa-solid fa-xmark" />
+              </button>
+            </div>
+            <p className="hint" style={{ marginTop: 0 }}>
+              Entre le code développeur pour afficher l'outil d'upload.
+            </p>
+            <input
+              type="password"
+              placeholder="Code d'accès"
+              autoComplete="off"
+              value={devCode}
+              onChange={(e) => setDevCode(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void checkDev();
+              }}
+            />
+            <button className="orange-btn" style={{ marginTop: 14 }} type="button" onClick={() => void checkDev()}>
+              Valider
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ---- Outil d'upload admin ---- */}
+      <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} onUploaded={() => {}} />
+
+      {/* ---- Forum Premium ---- */}
+      <ForumModal open={forumOpen} onClose={() => setForumOpen(false)} />
+
+      {/* ---- Page Modèles ---- */}
+      <ModelsPage open={modelsOpen} onClose={() => setModelsOpen(false)} />
+
+      {/* ---- Paywall + paiement Stripe (original design) ---- */}
+      <Paywall open={paywallOpen} onClose={() => setPaywallOpen(false)} onPaid={onPaid} />
     </div>
   );
 }

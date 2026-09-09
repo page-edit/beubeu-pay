@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { mutation, query, internalMutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { requireAdmin } from "./guards";
 
@@ -30,6 +30,22 @@ export const verifyAdminCode = mutation({
     }
     await ctx.db.insert("settings", { key: `admin:${userId}`, value: true });
     return true;
+  },
+});
+
+/** Quit admin mode (original "Quitter" button in the admin panel). */
+export const exitAdmin = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return;
+    const rows = await ctx.db
+      .query("settings")
+      .withIndex("by_key", (q) => q.eq("key", `admin:${userId}`))
+      .collect();
+    for (const row of rows) {
+      await ctx.db.delete(row._id);
+    }
   },
 });
 
@@ -103,5 +119,13 @@ export const listUsers = query({
       isAnonymous: !!u.isAnonymous,
       premium: !!u.premiumUntil && u.premiumUntil > Date.now(),
     }));
+  },
+});
+
+/** Internal: delete a forum post (used by moderation from the app page). */
+export const deleteForumPostInternal = internalMutation({
+  args: { id: v.id("forumPosts") },
+  handler: async (ctx, { id }) => {
+    await ctx.db.delete(id);
   },
 });

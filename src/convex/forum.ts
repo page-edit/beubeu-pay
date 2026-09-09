@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import { requirePremium } from "./guards";
+import { requirePremium, requireAdmin } from "./guards";
 
 /** Premium: list posts for a city, newest first. */
 export const listByCity = query({
@@ -29,5 +29,14 @@ export const post = mutation({
       body: trimmed,
       createdAt: Date.now(),
     });
+  },
+});
+
+/** Admin: delete a forum message (modération). */
+export const removePost = mutation({
+  args: { id: v.id("forumPosts") },
+  handler: async (ctx, { id }) => {
+    await requireAdmin(ctx);
+    await ctx.db.delete(id);
   },
 });

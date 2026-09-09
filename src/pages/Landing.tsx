@@ -1,312 +1,818 @@
-import { motion } from "framer-motion";
-import {
-  ArrowRight,
-  BadgeCheck,
-  CreditCard,
-  MapPin,
-  Play,
-  ShieldCheck,
-  Sparkles,
-  Users,
-} from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { loadStripe, type Stripe, type StripeElementsOptions } from "@stripe/stripe-js";
+import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
+import { useAction, useMutation, useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import { toast } from "sonner";
 import { useAuth } from "@/hooks/use-auth";
-import logo from "@/assets/logo.svg";
+import { useNavigate } from "react-router";
+import { Loader2, Lock, Upload } from "lucide-react";
 
-const cities = [
-  { name: "Paris", emoji: "🗼", members: "1 240" },
-  { name: "Lyon", emoji: "🦁", members: "480" },
-  { name: "Marseille", emoji: "⛵", members: "610" },
-  { name: "Bordeaux", emoji: "🍷", members: "395" },
-  { name: "Lille", emoji: "🧇", members: "290" },
-  { name: "Toulouse", emoji: "🚀", members: "340" },
-];
+// ==================================================================
+// Original Beubeuland constants (same sources as the original HTML)
+// ==================================================================
+const VIDEOS_JSON_URL =
+  "https://raw.githubusercontent.com/page-edit/Beubeu-land/main/videos.json";
+const DEV_CODE = "sil55201";
 
-const features = [
-  {
-    icon: Play,
-    title: "Vidéos 100 % débloquées",
-    text: "Tout le catalogue accessible en qualité maximale, sans pub ni limite de temps. Ton contenu, ta ville, ton rythme.",
-  },
-  {
-    icon: MapPin,
-    title: "Forum par ville",
-    text: "Des fils de discussion privés pour chaque ville : échange avec les membres près de toi, plans, conseils, bons coins.",
-  },
-  {
-    icon: ShieldCheck,
-    title: "Paiement sécurisé",
-    text: "Paiement par carte via Stripe, 3-D Secure inclus. Aucune donnée bancaire n'est stockée sur la plateforme.",
-  },
-  {
-    icon: BadgeCheck,
-    title: "Accès instantané",
-    text: "Premium activé dès la confirmation du paiement, valable 30 jours, renouvelable quand tu veux.",
-  },
-];
-
-const fadeUp = {
-  initial: { opacity: 0, y: 24 },
-  whileInView: { opacity: 1, y: 0 },
-  viewport: { once: true, margin: "-80px" },
-  transition: { duration: 0.55 },
+type RemoteVideo = {
+  id: number;
+  title: string;
+  description?: string;
+  videoUrl?: string;
+  fileType?: string;
+  authorName?: string;
+  created_at?: string;
 };
 
-export default function Landing() {
-  const { isAuthenticated, isLoading } = useAuth();
+type LocalVideo = {
+  key: string;
+  title: string;
+  storageId: Id<"_storage">;
+  thumbStorageId?: Id<"_storage">;
+  mimeType?: string;
+  size?: number;
+  authorName: string;
+  createdAt: number;
+};
 
-  const ctaHref = isAuthenticated ? "/dashboard" : "/auth";
-  const ctaLabel = isAuthenticated
-    ? "Ouvrir mon espace"
-    : "Commencer — accès invité";
+type FeedVideo = {
+  key: string;
+  title: string;
+  authorName: string;
+  caption: string;
+  sound: string;
+  videoUrl?: string;
+  createdLabel: string;
+  locked: boolean;
+};
+
+const CITIES = ["Bruxelles", "Liège", "Charleroi", "Namur", "Gand", "Anvers", "Bruges"];
+
+/** Format seconds as m:ss (original `time()` helper). */
+function fmtTime(s: number): string {
+  if (!isFinite(s)) return "0:00";
+  return Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+}
+
+// ------------------------------------------------------------------
+// Stripe publishable key (never call loadStripe("") — the original bug)
+// ------------------------------------------------------------------
+function useStripeConfig() {
+  const config = useQuery(api.stripeConfig.get);
+  return {
+    publishableKey: config?.publishableKey ?? null,
+    serverConfigured: config?.configured ?? null,
+    isLoading: config === undefined,
+  };
+}
+
+const stripePromiseCache = new Map<string, Promise<Stripe | null>>();
+function getStripePromise(key: string): Promise<Stripe | null> {
+  let promise = stripePromiseCache.get(key);
+  if (!promise) {
+    promise = loadStripe(key);
+    stripePromiseCache.set(key, promise);
+  }
+  return promise;
+}
+
+function CheckoutForm({
+  email,
+  reference,
+  onDone,
+  onCancel,
+}: {
+  email: string;
+  reference: string;
+  onDone: () => void;
+  onCancel: () => void;
+}) {
+  const stripe = useStripe();
+  const elements = useElements();
+  const checkStatus = useAction(api.stripe.getIntentStatus);
+  const [submitting, setSubmitting] = useState(false);
+  const [awaiting3ds, setAwaiting3ds] = useState(false);
+
+  const pollStatus = async (ref: string) => {
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      try {
+        const res = await checkStatus({ reference: ref });
+        if (res.status === "succeeded") return true;
+        if (res.status === "canceled") return false;
+      } catch {
+        /* keep polling */
+      }
+    }
+    return false;
+  };
+
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!stripe || !elements) return;
+    setSubmitting(true);
+    const { error, paymentIntent } = await stripe.confirmPayment({
+      elements,
+      confirmParams: { return_url: window.location.href },
+      redirect: "if_required",
+    });
+    if (error) {
+      toast.error(error.message ?? "Le paiement a échoué.");
+      setSubmitting(false);
+      return;
+    }
+    if (paymentIntent && paymentIntent.status === "succeeded") {
+      onDone();
+      return;
+    }
+    if (paymentIntent && (paymentIntent.status === "requires_action" || paymentIntent.status === "processing")) {
+      setAwaiting3ds(true);
+      const ok = await pollStatus(reference);
+      setAwaiting3ds(false);
+      if (ok) onDone();
+      else toast.error("Paiement non confirmé. Réessaie.");
+    }
+    setSubmitting(false);
+  };
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      {/* Ambient glow */}
-      <div className="pointer-events-none fixed inset-0 beubeu-glow" aria-hidden />
+    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      {awaiting3ds && (
+        <div className="flex items-center gap-2 rounded-lg border border-orange-500/30 bg-orange-500/10 px-3 py-2 text-sm text-orange-400">
+          <Loader2 className="size-4 animate-spin" />
+          Authentification 3-D Secure en cours…
+        </div>
+      )}
+      <PaymentElement options={{ fields: { billingDetails: { email: email ? "never" : "auto" } } }} />
+      <button type="submit" disabled={!stripe || submitting} className="orange-btn h-11">
+        {submitting ? (
+          <>
+            <Loader2 className="size-4 animate-spin" /> Paiement en cours…
+          </>
+        ) : (
+          <>
+            <i className="fa-solid fa-credit-card" /> Payer 9,90 €
+          </>
+        )}
+      </button>
+      <button type="button" className="close" onClick={onCancel} disabled={submitting}>
+        Annuler
+      </button>
+    </form>
+  );
+}
 
-      {/* Nav */}
-      <header className="relative z-10 border-b border-border/60 bg-background/70 backdrop-blur">
-        <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4 sm:px-6">
-          <a href="/" className="flex items-center gap-2.5">
-            <img src={logo} alt="Beubeuland" className="size-8 rounded-lg" />
-            <span className="text-lg font-bold tracking-tight">
-              Beubeu<span className="text-primary">land</span>
-            </span>
-          </a>
-          <nav className="hidden items-center gap-6 text-sm text-muted-foreground md:flex">
-            <a href="#features" className="transition-colors hover:text-foreground">Fonctionnalités</a>
-            <a href="#cities" className="transition-colors hover:text-foreground">Villes</a>
-            <a href="#premium" className="transition-colors hover:text-foreground">Premium</a>
-          </nav>
-          <div className="flex items-center gap-2">
-            {!isLoading && isAuthenticated ? (
-              <Button asChild size="sm" className="cursor-pointer">
-                <a href="/dashboard">
-                  Mon espace <ArrowRight className="ml-1 size-4" />
-                </a>
-              </Button>
-            ) : (
-              <>
-                <Button asChild variant="ghost" size="sm" className="hidden cursor-pointer sm:inline-flex">
-                  <a href="/auth">Se connecter</a>
-                </Button>
-                <Button asChild size="sm" className="cursor-pointer">
-                  <a href="/auth">
-                    Commencer <ArrowRight className="ml-1 size-4" />
-                  </a>
-                </Button>
-              </>
-            )}
+function StripeCheckout({
+  email,
+  onDone,
+  onCancel,
+}: {
+  email: string;
+  onDone: () => void;
+  onCancel: () => void;
+}) {
+  // Hooks are always called first, in the same order — early returns come after.
+  const { publishableKey, serverConfigured, isLoading: configLoading } = useStripeConfig();
+  const createIntent = useAction(api.stripe.createPaymentIntent);
+  const { user } = useAuth();
+  const [clientSecret, setClientSecret] = useState<string | null>(null);
+  const [reference, setReference] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const created = useRef(false);
+
+  const stripePromise = useMemo(
+    () => (publishableKey ? getStripePromise(publishableKey) : null),
+    [publishableKey],
+  );
+
+  useEffect(() => {
+    if (!publishableKey || created.current || !user) return;
+    created.current = true;
+    createIntent({ email: email || undefined, userId: user._id })
+      .then((res) => {
+        if (res.ok) {
+          setClientSecret(res.clientSecret);
+          setReference(res.reference);
+        } else {
+          setError(res.error);
+        }
+      })
+      .catch(() => setError("Impossible de démarrer le paiement. Réessaie."));
+  }, [publishableKey, createIntent, email, user]);
+
+  const options = useMemo<StripeElementsOptions>(
+    () => ({ clientSecret: clientSecret ?? "", appearance: { theme: "night" } }),
+    [clientSecret],
+  );
+
+  if (configLoading) {
+    return (
+      <div className="flex items-center justify-center py-10">
+        <Loader2 className="size-6 animate-spin text-zinc-400" />
+      </div>
+    );
+  }
+
+  if (!publishableKey || !serverConfigured) {
+    return (
+      <div className="flex flex-col items-center gap-4 py-4 text-center">
+        <i className="fa-solid fa-triangle-exclamation text-2xl text-orange-500" />
+        <p className="text-sm text-zinc-300">
+          Le paiement par carte n'est pas encore activé : les clés Stripe doivent être ajoutées dans les
+          réglages de l'application.
+        </p>
+        <button className="orange-btn" onClick={onCancel}>
+          Fermer
+        </button>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex flex-col items-center gap-4 py-4 text-center">
+        <p className="text-sm text-zinc-300">{error}</p>
+        <button className="orange-btn" onClick={onCancel}>
+          Fermer
+        </button>
+      </div>
+    );
+  }
+
+  if (!clientSecret) {
+    return (
+      <div className="flex items-center justify-center py-10">
+        <Loader2 className="size-6 animate-spin text-zinc-400" />
+      </div>
+    );
+  }
+
+  return (
+    <Elements stripe={stripePromise} options={options}>
+      <CheckoutForm email={email} reference={reference!} onDone={onDone} onCancel={onCancel} />
+    </Elements>
+  );
+}
+
+// ------------------------------------------------------------------
+// Original slide (TikTok-style) — one video with actions, controls, lock
+// ------------------------------------------------------------------
+function Slide({
+  video,
+  index,
+  isPremium,
+  autoplay,
+  onUnlockClick,
+  registerRef,
+}: {
+  video: FeedVideo;
+  index: number;
+  isPremium: boolean;
+  autoplay: boolean;
+  onUnlockClick: () => void;
+  registerRef: (key: string, el: HTMLVideoElement | null) => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(true);
+  const [progress, setProgress] = useState(0);
+  const [timeLabel, setTimeLabel] = useState("0:00 / 0:00");
+  const [liked, setLiked] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [burst, setBurst] = useState(0);
+  const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const likeCount = 40 + ((index * 7) % 840) + (liked ? 1 : 0);
+  const discRunning = playing && !muted;
+
+  const togglePlay = useCallback(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (el.paused) void el.play().catch(() => {});
+    else el.pause();
+  }, []);
+
+  const doLike = useCallback(() => {
+    setLiked((prev) => {
+      const next = !prev;
+      if (next) setBurst((b) => b + 1);
+      return next;
+    });
+  }, []);
+
+  const onVideoClick = () => {
+    if (tapTimer.current) {
+      clearTimeout(tapTimer.current);
+      tapTimer.current = null;
+      doLike();
+      return;
+    }
+    tapTimer.current = setTimeout(() => {
+      tapTimer.current = null;
+      togglePlay();
+    }, 260);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (tapTimer.current) clearTimeout(tapTimer.current);
+    };
+  }, []);
+
+  // Autoplay/pause according to visibility (TikTok behaviour)
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || video.locked) return;
+    if (autoplay) {
+      void el.play().catch(() => {});
+    } else {
+      el.pause();
+    }
+  }, [autoplay, video.locked]);
+
+  const marquee = video.sound + " \u00a0•\u00a0 " + video.sound;
+
+  return (
+    <article className={"slide" + (video.locked ? " locked" : "")}>
+      <video
+        ref={(el) => {
+          videoRef.current = el;
+          registerRef(video.key, el);
+        }}
+        playsInline
+        loop
+        muted={muted}
+        preload={video.locked ? "none" : "metadata"}
+        src={video.videoUrl}
+        onClick={onVideoClick}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onTimeUpdate={(e) => {
+          const el = e.currentTarget;
+          if (el.duration) {
+            setProgress((el.currentTime / el.duration) * 100);
+            setTimeLabel(fmtTime(el.currentTime) + " / " + fmtTime(el.duration));
+          }
+        }}
+        onLoadedMetadata={(e) => setTimeLabel("0:00 / " + fmtTime(e.currentTarget.duration))}
+      />
+      <div className="shade" />
+
+      <div className="info">
+        <div className="author-row">
+          <h2 className="author">
+            @{video.authorName} <i className="fa-solid fa-circle-check" />
+          </h2>
+        </div>
+        <p className="caption">{video.caption}</p>
+        <div className="sound">
+          <span className="disc">
+            <i
+              className="fa-solid fa-music"
+              style={{ animationPlayState: discRunning ? "running" : "paused" }}
+            />
+          </span>
+          <div className="marquee">
+            <span>{marquee}</span>
           </div>
         </div>
-      </header>
+      </div>
 
-      {/* Hero */}
-      <section className="relative z-10 beubeu-grid">
-        <div className="mx-auto flex w-full max-w-6xl flex-col items-center px-4 pb-20 pt-20 text-center sm:px-6 sm:pt-28">
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5 }}
-          >
-            <Badge variant="outline" className="mb-6 gap-1.5 border-primary/40 bg-primary/10 px-3 py-1 text-primary">
-              <Sparkles className="size-3.5" />
-              Contenu réservé aux 18+ — débloque en un paiement
-            </Badge>
-          </motion.div>
+      {!video.locked && (
+        <>
+          {burst > 0 && (
+            <div key={burst} className="heart-burst" aria-hidden>
+              <i className="fa-solid fa-heart" />
+            </div>
+          )}
+          <div className="actions">
+            <button
+              className="action avatar-btn"
+              type="button"
+              title={"Suivre @" + video.authorName}
+              onClick={() => toast.success("Abonnements bientôt disponibles !")}
+            >
+              <span>{video.authorName.charAt(0).toUpperCase()}</span>
+              <span className="plus">+</span>
+            </button>
+            <button
+              className={"action like-btn" + (liked ? " liked" : "")}
+              type="button"
+              title="J'aime"
+              onClick={doLike}
+            >
+              <i className="fa-solid fa-heart" />
+              <span className="count">{likeCount}</span>
+            </button>
+            <button
+              className="action comment-btn"
+              type="button"
+              title="Commentaires"
+              onClick={() => toast("Les commentaires arrivent bientôt.")}
+            >
+              <i className="fa-solid fa-comment-dots" />
+              <span className="count">0</span>
+            </button>
+            <button
+              className={"action bookmark-btn" + (saved ? " saved" : "")}
+              type="button"
+              title="Favoris"
+              onClick={() => {
+                setSaved((s) => !s);
+                toast.success(saved ? "Retiré des favoris" : "Ajouté aux favoris");
+              }}
+            >
+              <i className="fa-solid fa-bookmark" />
+              <span className="count">{saved ? "Enregistré" : ""}</span>
+            </button>
+            <button
+              className="action share-btn"
+              type="button"
+              title="Partager"
+              onClick={async () => {
+                const url = window.location.href;
+                try {
+                  if (navigator.share) {
+                    await navigator.share({ title: "Beubeuland", text: video.title, url });
+                  } else {
+                    await navigator.clipboard.writeText(url);
+                    toast.success("Lien copié dans le presse-papiers");
+                  }
+                } catch {
+                  /* dismissed */
+                }
+              }}
+            >
+              <i className="fa-solid fa-share" />
+              <span className="count">Partager</span>
+            </button>
+          </div>
+          <div className="controls">
+            <button className="control-btn play" type="button" onClick={togglePlay}>
+              <i className={"fa-solid " + (playing ? "fa-pause" : "fa-play")} />
+            </button>
+            <div
+              className="progress"
+              onClick={(e) => {
+                const el = videoRef.current;
+                if (!el || !el.duration) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                el.currentTime = ((e.clientX - rect.left) / rect.width) * el.duration;
+              }}
+            >
+              <i style={{ width: progress + "%" }} />
+            </div>
+            <span className="time">{timeLabel}</span>
+            <button
+              className="control-btn mute"
+              type="button"
+              onClick={() => setMuted((m) => !m)}
+            >
+              <i className={"fa-solid " + (muted ? "fa-volume-xmark" : "fa-volume-high")} />
+            </button>
+          </div>
+        </>
+      )}
 
-          <motion.h1
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, delay: 0.08 }}
-            className="max-w-3xl text-4xl font-extrabold leading-[1.08] tracking-tight sm:text-6xl"
-          >
-            Beubeuland,{" "}
-            <span className="text-glow bg-gradient-to-r from-primary via-fuchsia-500 to-cyan-400 bg-clip-text text-transparent">
-              la plateforme
-            </span>{" "}
-            qui débloque ta ville
-          </motion.h1>
-
-          <motion.p
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, delay: 0.16 }}
-            className="mt-6 max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg"
-          >
-            Vidéos exclusives débloquées et forum privé par ville. Un seul
-            paiement de <span className="font-semibold text-foreground">9,90 €</span> pour 30
-            jours d'accès Premium — sans abonnement caché.
-          </motion.p>
-
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, delay: 0.24 }}
-            className="mt-8 flex flex-col items-center gap-3 sm:flex-row"
-          >
-            <Button asChild size="lg" className="h-12 cursor-pointer gap-2 px-7 text-base shadow-lg shadow-primary/25">
-              <a href={ctaHref}>
-                <CreditCard className="size-5" />
-                {ctaLabel}
-              </a>
-            </Button>
-            <Button asChild size="lg" variant="outline" className="h-12 cursor-pointer gap-2 px-7 text-base">
-              <a href="#premium">Voir le Premium</a>
-            </Button>
-          </motion.div>
-
-          <motion.p
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.5, delay: 0.32 }}
-            className="mt-4 flex items-center gap-1.5 text-xs text-muted-foreground"
-          >
-            <ShieldCheck className="size-3.5 text-emerald-500" />
-            Paiement sécurisé Stripe · 3-D Secure · aucune donnée bancaire stockée
-          </motion.p>
-        </div>
-      </section>
-
-      {/* Features */}
-      <section id="features" className="relative z-10 py-20">
-        <div className="mx-auto w-full max-w-6xl px-4 sm:px-6">
-          <motion.div {...fadeUp} className="mx-auto max-w-2xl text-center">
-            <h2 className="text-3xl font-bold tracking-tight sm:text-4xl">
-              Tout est débloqué avec Premium
-            </h2>
-            <p className="mt-3 text-muted-foreground">
-              Pas d'abonnement, pas d'engagement : un paiement, 30 jours d'accès complet.
+      {video.locked && (
+        <div className="lock-layer">
+          <div className="lock-card">
+            <i className="fa-solid fa-lock" />
+            <h2>Contenu réservé</h2>
+            <p>
+              Les 2 premières vidéos sont gratuites. Débloque l'accès pour continuer à regarder sans
+              limite.
             </p>
-          </motion.div>
-
-          <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {features.map((f, i) => (
-              <motion.div
-                key={f.title}
-                initial={{ opacity: 0, y: 24 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, margin: "-80px" }}
-                transition={{ duration: 0.5, delay: i * 0.08 }}
-              >
-                <Card className="h-full border-border/70 bg-card/60 shadow-none backdrop-blur transition-colors hover:border-primary/40">
-                  <CardContent className="flex h-full flex-col gap-3 p-6">
-                    <div className="flex size-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                      <f.icon className="size-5" />
-                    </div>
-                    <h3 className="font-semibold">{f.title}</h3>
-                    <p className="text-sm leading-relaxed text-muted-foreground">{f.text}</p>
-                  </CardContent>
-                </Card>
-              </motion.div>
-            ))}
+            <button className="orange-btn unlock" type="button" onClick={onUnlockClick}>
+              <i className="fa-solid fa-unlock" /> Débloquer les vidéos
+            </button>
           </div>
         </div>
-      </section>
+      )}
+    </article>
+  );
+}
 
-      {/* Cities */}
-      <section id="cities" className="relative z-10 py-20">
-        <div className="mx-auto w-full max-w-6xl px-4 sm:px-6">
-          <motion.div {...fadeUp} className="mx-auto max-w-2xl text-center">
-            <h2 className="text-3xl font-bold tracking-tight sm:text-4xl">
-              Le forum de ta ville
-            </h2>
-            <p className="mt-3 text-muted-foreground">
-              Des communautés privées, réservées aux membres Premium.
-            </p>
-          </motion.div>
+// ------------------------------------------------------------------
+// Paywall modal (original design + working Stripe checkout)
+// ------------------------------------------------------------------
+function Paywall({
+  open,
+  onClose,
+  onPaid,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onPaid: () => void;
+}) {
+  const [mode, setMode] = useState<"idle" | "stripe">("idle");
+  const { user } = useAuth();
 
-          <div className="mt-12 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-            {cities.map((c, i) => (
-              <motion.div
-                key={c.name}
-                initial={{ opacity: 0, y: 18 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, margin: "-60px" }}
-                transition={{ duration: 0.45, delay: i * 0.06 }}
-              >
-                <Card className="border-border/70 bg-card/60 text-center shadow-none backdrop-blur transition-colors hover:border-primary/40">
-                  <CardContent className="flex flex-col items-center gap-1.5 p-5">
-                    <span className="text-3xl">{c.emoji}</span>
-                    <span className="font-semibold">{c.name}</span>
-                    <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                      <Users className="size-3" />
-                      {c.members} membres
-                    </span>
-                  </CardContent>
-                </Card>
-              </motion.div>
-            ))}
-          </div>
+  useEffect(() => {
+    if (open) setMode("idle");
+  }, [open]);
+
+  if (!open) return null;
+
+  return (
+    <div className="paywall show" role="dialog" aria-modal="true">
+      <div className="pay-box">
+        {mode === "idle" && (
+          <>
+            <div className="icon">
+              <i className="fa-solid fa-lock" />
+            </div>
+            <h2>Débloque Beubeuland</h2>
+            <p>Tu as regardé les 2 vidéos gratuites. Voici ce que le Premium débloque :</p>
+            <ul className="premium-benefits">
+              <li>
+                <i className="fa-solid fa-check" /> Accès à toutes les vidéos du feed
+              </li>
+              <li>
+                <i className="fa-solid fa-check" /> Fin du flou et des cadenas
+              </li>
+              <li>
+                <i className="fa-solid fa-check" /> Lecture complète sans limite de 2 vidéos
+              </li>
+              <li>
+                <i className="fa-solid fa-check" /> Accès aux contenus réservés aux membres
+              </li>
+              <li>
+                <i className="fa-solid fa-check" /> Forum Premium par ville en temps réel
+              </li>
+            </ul>
+            <button className="orange-btn" type="button" onClick={() => setMode("stripe")}>
+              <i className="fa-solid fa-credit-card" /> Débloquer maintenant — 9,90 €
+            </button>
+            <button className="close" onClick={onClose}>
+              Continuer à regarder les aperçus
+            </button>
+          </>
+        )}
+
+        {mode === "stripe" && (
+          <>
+            <div className="icon">
+              <i className="fa-solid fa-credit-card" />
+            </div>
+            <h2>Paiement sécurisé</h2>
+            <StripeCheckout email={user?.email ?? ""} onDone={onPaid} onCancel={() => setMode("idle")} />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------
+// Forum Premium modal (original design, Convex backend)
+// ------------------------------------------------------------------
+function ForumModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [city, setCity] = useState(CITIES[0]);
+  const [body, setBody] = useState("");
+  const posts = useQuery(api.forum.listByCity, open ? { city } : "skip");
+  const post = useMutation(api.forum.post);
+
+  const send = async () => {
+    if (!body.trim()) return;
+    try {
+      await post({ city, body });
+      setBody("");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erreur lors de l'envoi.");
+    }
+  };
+
+  if (!open) return null;
+
+  return (
+    <div className="modal show" role="dialog" aria-modal="true">
+      <div className="modal-box" style={{ maxWidth: 520, maxHeight: "88vh", display: "flex", flexDirection: "column" }}>
+        <div className="modal-head">
+          <h2>
+            <i className="fa-solid fa-comments" style={{ color: "#f97316" }} /> Forum Premium
+          </h2>
+          <button className="x" onClick={onClose}>
+            <i className="fa-solid fa-xmark" />
+          </button>
         </div>
-      </section>
-
-      {/* Premium pricing */}
-      <section id="premium" className="relative z-10 py-20">
-        <div className="mx-auto w-full max-w-6xl px-4 sm:px-6">
-          <motion.div {...fadeUp} className="mx-auto max-w-2xl text-center">
-            <h2 className="text-3xl font-bold tracking-tight sm:text-4xl">
-              Un prix. Un accès total.
-            </h2>
-            <p className="mt-3 text-muted-foreground">
-              9,90 € pour 30 jours. Pas d'abonnement récurrent, jamais.
-            </p>
-          </motion.div>
-
-          <motion.div {...fadeUp} className="mx-auto mt-12 max-w-md">
-            <Card className="relative overflow-hidden border-primary/50 bg-card/70 shadow-xl shadow-primary/10 backdrop-blur">
-              <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-primary via-fuchsia-500 to-cyan-400" />
-              <CardContent className="flex flex-col items-center gap-6 p-8 text-center">
-                <Badge className="bg-primary/15 text-primary hover:bg-primary/15">30 jours d'accès</Badge>
-                <div className="flex items-end gap-1">
-                  <span className="text-5xl font-extrabold tracking-tight">9,90 €</span>
-                  <span className="pb-1.5 text-sm text-muted-foreground">/ 30 jours</span>
-                </div>
-                <ul className="w-full space-y-2.5 text-left text-sm">
-                  {[
-                    "Toutes les vidéos débloquées",
-                    "Forum privé par ville",
-                    "Accès instantané après paiement",
-                    "Reçu par email · sans engagement",
-                  ].map((item) => (
-                    <li key={item} className="flex items-start gap-2">
-                      <BadgeCheck className="mt-0.5 size-4 shrink-0 text-emerald-500" />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
-                <Button asChild size="lg" className="h-12 w-full cursor-pointer gap-2 text-base shadow-lg shadow-primary/25">
-                  <a href={ctaHref}>
-                    <CreditCard className="size-5" />
-                    Débloquer maintenant
-                  </a>
-                </Button>
-                <p className="text-xs text-muted-foreground">
-                  Paiement unique · carte bancaire · 3-D Secure
-                </p>
-              </CardContent>
-            </Card>
-          </motion.div>
+        <label htmlFor="forumCity">Ville</label>
+        <select
+          id="forumCity"
+          value={city}
+          onChange={(e) => setCity(e.target.value)}
+        >
+          {CITIES.map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
+        <div
+          id="forumMessages"
+          style={{
+            flex: 1,
+            minHeight: 180,
+            overflow: "auto",
+            margin: "12px 0",
+            border: "1px solid #27272a",
+            borderRadius: 12,
+            padding: 10,
+            background: "#0f0f11",
+          }}
+        >
+          {posts === undefined && <div className="admin-empty">Connexion au forum…</div>}
+          {posts?.length === 0 && <div className="admin-empty">Aucun message dans cette ville.</div>}
+          {posts?.map((p) => (
+            <div key={p._id} style={{ padding: "9px 4px", borderBottom: "1px solid #27272a" }}>
+              <div style={{ fontSize: 10, color: "#fb923c" }}>
+                {p.authorName} · {new Date(p.createdAt).toLocaleString("fr-FR")}
+              </div>
+              <div style={{ fontSize: 13, color: "#e4e4e7", marginTop: 3 }}>{p.body}</div>
+            </div>
+          ))}
         </div>
-      </section>
-
-      {/* Footer */}
-      <footer className="relative z-10 border-t border-border/60 py-10">
-        <div className="mx-auto flex w-full max-w-6xl flex-col items-center justify-between gap-4 px-4 text-sm text-muted-foreground sm:flex-row sm:px-6">
-          <div className="flex items-center gap-2">
-            <img src={logo} alt="Beubeuland" className="size-6 rounded-md" />
-            <span className="font-semibold text-foreground">Beubeuland</span>
-          </div>
-          <p className="text-xs">Contenu réservé aux 18+ · Paiements traités par Stripe</p>
-          <div className="flex items-center gap-4">
-            <a href="/dashboard" className="transition-colors hover:text-foreground">Espace membre</a>
-            <a href="/auth" className="transition-colors hover:text-foreground">Connexion</a>
-          </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <input
+            type="text"
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void send();
+            }}
+            placeholder="Écrire un message…"
+            style={{ flex: 1 }}
+          />
+          <button className="orange-btn" style={{ width: "auto" }} onClick={() => void send()}>
+            <i className="fa-solid fa-paper-plane" />
+          </button>
         </div>
-      </footer>
+        <p className="hint">
+          Ne partage jamais ton adresse ou ta position exacte. Signale tout contenu problématique.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------
+// Upload modal (admin tool — original design, Convex storage backend)
+// ------------------------------------------------------------------
+function captureThumb(file: File): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    video.preload = "metadata";
+    video.muted = true;
+    video.src = url;
+    const cleanup = (blob: Blob | null) => {
+      URL.revokeObjectURL(url);
+      resolve(blob);
+    };
+    video.onloadeddata = () => {
+      video.currentTime = Math.min(1, (video.duration || 1) / 3);
+    };
+    video.onseeked = () => {
+      const canvas = document.createElement("canvas");
+      const ratio = video.videoHeight && video.videoWidth ? video.videoHeight / video.videoWidth : 9 / 16;
+      canvas.width = 640;
+      canvas.height = Math.round(640 * ratio);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return cleanup(null);
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob((blob) => cleanup(blob), "image/jpeg", 0.8);
+    };
+    video.onerror = () => cleanup(null);
+  });
+}
+
+async function uploadToStorage(uploadUrl: string, blob: Blob): Promise<Id<"_storage">> {
+  const res = await fetch(uploadUrl, {
+    method: "POST",
+    headers: { "Content-Type": blob.type || "application/octet-stream" },
+    body: blob,
+  });
+  if (!res.ok) throw new Error("Échec de l'envoi du fichier");
+  const json = (await res.json()) as { storageId: Id<"_storage"> };
+  return json.storageId;
+}
+
+function UploadModal({
+  open,
+  onClose,
+  onUploaded,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onUploaded: () => void;
+}) {
+  const generateUploadUrl = useMutation(api.videos.generateUploadUrl);
+  const registerVideo = useMutation(api.videos.upload);
+  const [title, setTitle] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+
+  if (!open) return null;
+
+  const handleSave = async () => {
+    if (!file) {
+      toast.error("Sélectionne d'abord une vidéo.");
+      return;
+    }
+    setUploading(true);
+    try {
+      const uploadUrl = await generateUploadUrl();
+      const storageId = await uploadToStorage(uploadUrl, file);
+      let thumbStorageId: Id<"_storage"> | undefined;
+      const thumb = await captureThumb(file);
+      if (thumb) {
+        const thumbUrl = await generateUploadUrl();
+        thumbStorageId = await uploadToStorage(thumbUrl, thumb);
+      }
+      await registerVideo({
+        title: title.trim() || file.name.replace(/\.[^.]+$/, ""),
+        storageId,
+        thumbStorageId,
+        mimeType: file.type || undefined,
+        size: file.size,
+        authorName: "Beubeuland",
+      });
+      toast.success("Vidéo enregistrée — elle apparaît maintenant dans le feed.");
+      setTitle("");
+      setFile(null);
+      setPreviewUrl(null);
+      onUploaded();
+      onClose();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Échec de l'envoi.");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div className="modal show" role="dialog" aria-modal="true">
+      <div className="modal-box">
+        <div className="modal-head">
+          <h2>
+            <i className="fa-solid fa-cloud-arrow-up" style={{ color: "#f97316" }} /> Uploader une vidéo
+          </h2>
+          <button className="x" onClick={onClose}>
+            <i className="fa-solid fa-xmark" />
+          </button>
+        </div>
+        <label htmlFor="videoTitle">Titre (facultatif : nom du fichier par défaut)</label>
+        <input
+          id="videoTitle"
+          type="text"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="Titre de la vidéo"
+        />
+        <label htmlFor="videoFile">Fichier vidéo</label>
+        <input
+          id="videoFile"
+          type="file"
+          accept="video/*"
+          onChange={(e) => {
+            const f = e.target.files?.[0] ?? null;
+            setFile(f);
+            if (previewUrl) URL.revokeObjectURL(previewUrl);
+            setPreviewUrl(f ? URL.createObjectURL(f) : null);
+          }}
+        />
+        {previewUrl && (
+          <video
+            controls
+            playsInline
+            style={{
+              width: "100%",
+              maxHeight: 180,
+              objectFit: "contain",
+              background: "#000",
+              borderRadius: 12,
+              marginTop: 12,
+            }}
+            src={previewUrl}
+          />
+        )}
+        <button className="orange-btn" style={{ marginTop: 17 }} onClick={() => void handleSave()} disabled={uploading}>
+          {uploading ? (
+            <>
+              <Loader2 className="size-4 animate-spin" /> Enregistrement…
+            </>
+          ) : (
+            <>
+              <i className="fa-solid fa-floppy-disk" /> Enregistrer la vidéo
+            </>
+          )}
+        </button>
+        <p className="hint">
+          La vidéo est enregistrée sur la plateforme et publiée aussitôt dans le feed, avec miniature
+          automatique.
+        </p>
+      </div>
     </div>
   );
 }

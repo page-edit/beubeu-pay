@@ -1,9 +1,9 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { requireAdmin, requirePremium, getCurrentUserDoc } from "./guards";
+import { requireAdmin, getCurrentUserDoc } from "./guards";
 
-/** Number of newest videos watchable (and audible) without Premium. */
+/** Number of newest videos watchable (and audible) without Premium — like the original app. */
 export const FREE_LIMIT = 2;
 
 /** Public: list published videos (newest first). */
@@ -21,7 +21,7 @@ export const listPublished = query({
 /**
  * Batch media URLs for the feed, TikTok-style:
  * - the 2 newest videos are free for everyone (video + thumbnail),
- * - the rest require Premium (thumbnail visible + blurred, video locked),
+ * - the rest require Premium (video locked — the UI blurs/locks it client-side),
  * - Premium members get everything.
  */
 export const getMediaUrls = query({
@@ -35,6 +35,15 @@ export const getMediaUrls = query({
 
     const user = await getCurrentUserDoc(ctx);
     const premium = !!user?.premiumUntil && user.premiumUntil > Date.now();
+    // Admins preview everything, like in the original admin panel.
+    let isAdmin = false;
+    if (user) {
+      const rows = await ctx.db
+        .query("settings")
+        .withIndex("by_key", (q) => q.eq("key", `admin:${user._id}`))
+        .collect();
+      isAdmin = rows.length > 0;
+    }
 
     const map: Record<string, { videoUrl?: string; thumbUrl?: string }> = {};
     for (let i = 0; i < videos.length; i++) {
@@ -44,7 +53,7 @@ export const getMediaUrls = query({
       if (video.thumbStorageId) {
         entry.thumbUrl = (await ctx.storage.getUrl(video.thumbStorageId)) ?? undefined;
       }
-      if (premium || freeTier) {
+      if (premium || isAdmin || freeTier) {
         if (video.storageId) {
           entry.videoUrl = (await ctx.storage.getUrl(video.storageId)) ?? undefined;
         }
@@ -87,7 +96,7 @@ export const generateUploadUrl = mutation({
   },
 });
 
-/** Authenticated admin: register an uploaded video (goes to moderation). */
+/** Authenticated admin: register an uploaded video (published immediately, like the original app). */
 export const upload = mutation({
   args: {
     title: v.string(),
@@ -104,7 +113,7 @@ export const upload = mutation({
     await requireAdmin(ctx);
     return await ctx.db.insert("videos", {
       ...video,
-      status: "pending",
+      status: "published",
       createdAt: Date.now(),
     });
   },

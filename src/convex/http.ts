@@ -1,6 +1,6 @@
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import { auth } from "./auth";
 import Stripe from "stripe";
 
@@ -13,6 +13,64 @@ function getStripe(): Stripe {
     apiVersion: "2025-10-29.clover" as Stripe.LatestApiVersion,
   });
 }
+
+function jsonResponse(body: string, status: number): Response {
+  return new Response(body, {
+    status,
+    headers: {
+      "Content-Type": "application/json",
+      "Access-Control-Allow-Origin": "*",
+    },
+  });
+}
+
+/**
+ * GET /verify_stripe_session?session_id=cs_live_...&amount=990
+ * Public endpoint used by the standalone HTML platform: verifies a Stripe
+ * Checkout Session (Payment Link) server-side and records the payment.
+ * Returns { ok: true } only when the session is really paid and the amount
+ * matches, so the client can safely unlock Premium.
+ */
+http.route({
+  path: "/verify_stripe_session",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    if (request.method === "OPTIONS") {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Allow-Methods": "GET, OPTIONS",
+          "Access-Control-Allow-Headers": "Content-Type",
+        },
+      });
+    }
+    if (request.method !== "GET") {
+      return jsonResponse(JSON.stringify({ ok: false, error: "Méthode non autorisée" }), 405);
+    }
+    if (!process.env.STRIPE_SECRET_KEY) {
+      return jsonResponse(JSON.stringify({ ok: false, error: "Stripe n'est pas configuré" }), 500);
+    }
+
+    const url = new URL(request.url);
+    const sessionId = url.searchParams.get("session_id");
+    const amountParam = url.searchParams.get("amount");
+    const expectedAmount = amountParam !== null ? Number(amountParam) : undefined;
+    if (!sessionId) {
+      return jsonResponse(JSON.stringify({ ok: false, error: "session_id manquant" }), 400);
+    }
+
+    const result = await ctx.runAction(api.stripe.verifyCheckoutSession, {
+      sessionId,
+      expectedAmount:
+        expectedAmount !== undefined && Number.isFinite(expectedAmount) && expectedAmount > 0
+          ? expectedAmount
+          : undefined,
+    });
+
+    return jsonResponse(JSON.stringify(result), result.ok ? 200 : 402);
+  }),
+});
 
 /**
  * POST /stripe_webhook — verify the signature then process the event.

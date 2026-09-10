@@ -73,8 +73,8 @@ export const getIntentStatus = action({
  * redirected back to the platform. Grants Premium on success.
  */
 export const verifyCheckoutSession = action({
-  args: { sessionId: v.string() },
-  handler: async (ctx, { sessionId }) => {
+  args: { sessionId: v.string(), expectedAmount: v.optional(v.number()) },
+  handler: async (ctx, { sessionId, expectedAmount }) => {
     if (!process.env.STRIPE_SECRET_KEY) {
       return {
         ok: false as const,
@@ -89,6 +89,9 @@ export const verifyCheckoutSession = action({
     }
     if (session.payment_status !== "paid") {
       return { ok: false as const, status: session.payment_status };
+    }
+    if (expectedAmount !== undefined && (session.amount_total ?? 0) !== expectedAmount) {
+      return { ok: false as const, error: "Montant inattendu pour cette session de paiement." };
     }
     const userId = await getAuthUserId(ctx);
     const email = session.customer_details?.email ?? session.customer_email ?? undefined;

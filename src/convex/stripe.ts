@@ -3,6 +3,7 @@
 import Stripe from "stripe";
 import { v } from "convex/values";
 import { action, internalAction } from "./_generated/server";
+import { getAuthUserId } from "@convex-dev/auth/server";
 import { internal } from "./_generated/api";
 function getStripe(): Stripe {
   return new Stripe(process.env.STRIPE_SECRET_KEY ?? "", {
@@ -64,6 +65,50 @@ export const getIntentStatus = action({
       });
     }
     return { status: intent.status };
+  },
+});
+
+/**
+ * Verify a Stripe Checkout Session (Payment Link) after the customer is
+ * redirected back to the platform. Grants Premium on success.
+ */
+export const verifyCheckoutSession = action({
+  args: { sessionId: v.string() },
+  handler: async (ctx, { sessionId }) => {
+    if (!process.env.STRIPE_SECRET_KEY) {
+      return {
+        ok: false as const,
+        error: "Stripe n'est pas configuré (STRIPE_SECRET_KEY manquante).",
+      };
+    }
+    let session: Stripe.Checkout.Session;
+    try {
+      session = await getStripe().checkout.sessions.retrieve(sessionId);
+    } catch {
+      return { ok: false as const, error: "Session de paiement introuvable." };
+    }
+    if (session.payment_status !== "paid") {
+      return { ok: false as const, status: session.payment_status };
+    }
+    const userId = await getAuthUserId(ctx);
+    const email = session.customer_details?.email ?? session.customer_email ?? undefined;
+    const amountTotal = session.amount_total ?? 990;
+    const currency = session.currency ?? "eur";
+    await ctx.runMutation(internal.payments.recordSucceeded, {
+      provider: "stripe",
+      reference: session.id,
+      userId: userId ?? undefined,
+      email: email ?? undefined,
+      amountTotal,
+      currency,
+    });
+    await ctx.runAction(internal.payments.sendReceipt, {
+      email: email ?? undefined,
+      amountTotal,
+      currency,
+      reference: session.id,
+    });
+    return { ok: true as const };
   },
 });
 

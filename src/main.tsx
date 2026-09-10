@@ -63,8 +63,12 @@ createRoot(document.getElementById("root")!).render(
             <Routes>
               <Route path="/" element={<Landing />} />
               <Route path="/auth" element={<AuthPage redirectAfterAuth="/" />} />
-              {/* The whole experience lives on "/" — no account is required. */}
-              <Route path="/dashboard" element={<Navigate to="/" replace />} />
+              {/* The whole experience lives on "/" — no account is required.
+                  Preserve query params (e.g. Stripe's ?session_id=... return). */}
+              <Route
+                path="/dashboard"
+                element={<Navigate to={{ pathname: "/", search: window.location.search }} replace />}
+              />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>

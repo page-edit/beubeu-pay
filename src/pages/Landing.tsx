@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { loadStripe, type Stripe, type StripeElementsOptions } from "@stripe/stripe-js";
-import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -15,6 +13,8 @@ const FREE_LIMIT = 2;
 const DEV_CODE = "sil55201";
 const MODELS_URL = "https://page-edit.github.io/Exclus/";
 const TELEGRAM_URL = "https://t.me/access135";
+/** Lien de paiement Stripe (Payment Link) — redirige vers la plateforme après paiement. */
+const PAYMENT_LINK_URL = "https://buy.stripe.com/14A00i39S5Voagrd70ew80v";
 const CITIES = ["Bruxelles", "Liège", "Charleroi", "Namur", "Gand", "Anvers", "Bruges"];
 
 type FeedVideo = {
@@ -66,6 +66,9 @@ const commentsKey = (id: string) => `beubeuland_comments_${id}`;
 
 type Comment = { text: string; author: string; date: string };
 
+/** Checkout sessions déjà vérifiées lors de cette session de navigation. */
+const verifiedSessions = new Set<string>();
+
 function getComments(id: string): Comment[] {
   try {
     return JSON.parse(localStorage.getItem(commentsKey(id)) || "[]");
@@ -93,210 +96,9 @@ function addComment(id: string, text: string) {
 }
 
 // ------------------------------------------------------------------
-// Stripe publishable key (never call loadStripe("") — the original bug)
+// Paiement : lien Stripe Checkout (page hébergée par Stripe, carte + 3-D
+// Secure). Aucune donnée bancaire ne transite par la plateforme.
 // ------------------------------------------------------------------
-function useStripeConfig() {
-  const config = useQuery(api.stripeConfig.get);
-  return {
-    publishableKey: config?.publishableKey ?? null,
-    serverConfigured: config?.configured ?? null,
-    isLoading: config === undefined,
-  };
-}
-
-const stripePromiseCache = new Map<string, Promise<Stripe | null>>();
-function getStripePromise(key: string): Promise<Stripe | null> {
-  let promise = stripePromiseCache.get(key);
-  if (!promise) {
-    promise = loadStripe(key);
-    stripePromiseCache.set(key, promise);
-  }
-  return promise;
-}
-
-function CheckoutForm({
-  email,
-  reference,
-  onDone,
-  onCancel,
-}: {
-  email: string;
-  reference: string;
-  onDone: () => void;
-  onCancel: () => void;
-}) {
-  const stripe = useStripe();
-  const elements = useElements();
-  const checkStatus = useAction(api.stripe.getIntentStatus);
-  const [submitting, setSubmitting] = useState(false);
-  const [awaiting3ds, setAwaiting3ds] = useState(false);
-
-  const pollStatus = async (ref: string) => {
-    for (let i = 0; i < 20; i++) {
-      await new Promise((r) => setTimeout(r, 2000));
-      try {
-        const res = await checkStatus({ reference: ref });
-        if (res.status === "succeeded") return true;
-        if (res.status === "canceled") return false;
-      } catch {
-        /* keep polling */
-      }
-    }
-    return false;
-  };
-
-  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!stripe || !elements) return;
-    setSubmitting(true);
-    const { error, paymentIntent } = await stripe.confirmPayment({
-      elements,
-      confirmParams: { return_url: window.location.href },
-      redirect: "if_required",
-    });
-    if (error) {
-      toast.error(error.message ?? "Le paiement a échoué.");
-      setSubmitting(false);
-      return;
-    }
-    if (paymentIntent && paymentIntent.status === "succeeded") {
-      onDone();
-      return;
-    }
-    if (
-      paymentIntent &&
-      (paymentIntent.status === "requires_action" || paymentIntent.status === "processing")
-    ) {
-      setAwaiting3ds(true);
-      const ok = await pollStatus(reference);
-      setAwaiting3ds(false);
-      if (ok) {
-        onDone();
-        return;
-      }
-      toast.error("Paiement non confirmé. Réessaie.");
-    }
-    setSubmitting(false);
-  };
-
-  return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-3" style={{ textAlign: "left" }}>
-      {awaiting3ds && (
-        <div className="flex items-center gap-2 rounded-lg border border-orange-500/30 bg-orange-500/10 px-3 py-2 text-sm text-orange-400">
-          <Loader2 className="size-4 animate-spin" />
-          Authentification 3-D Secure en cours…
-        </div>
-      )}
-      <PaymentElement options={{ fields: { billingDetails: { email: email ? "never" : "auto" } } }} />
-      <button type="submit" disabled={!stripe || submitting} className="orange-btn h-11">
-        {submitting ? (
-          <>
-            <Loader2 className="size-4 animate-spin" /> Paiement en cours…
-          </>
-        ) : (
-          <>
-            <i className="fa-solid fa-credit-card" /> Payer 9,90 €
-          </>
-        )}
-      </button>
-      <button type="button" className="close" onClick={onCancel} disabled={submitting}>
-        Annuler
-      </button>
-    </form>
-  );
-}
-
-function StripeCheckout({
-  email,
-  onDone,
-  onCancel,
-}: {
-  email: string;
-  onDone: () => void;
-  onCancel: () => void;
-}) {
-  // Hooks are always called first, in the same order — early returns come after.
-  const { publishableKey, serverConfigured, isLoading: configLoading } = useStripeConfig();
-  const { user, isLoading: authLoading } = useAuth();
-  const createIntent = useAction(api.stripe.createPaymentIntent);
-  const [clientSecret, setClientSecret] = useState<string | null>(null);
-  const [reference, setReference] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const created = useRef(false);
-
-  const stripePromise = useMemo(
-    () => (publishableKey ? getStripePromise(publishableKey) : null),
-    [publishableKey],
-  );
-
-  useEffect(() => {
-    if (!publishableKey || authLoading || created.current || !user) return;
-    created.current = true;
-    createIntent({ email: email || undefined, userId: user._id })
-      .then((res) => {
-        if (res.ok) {
-          setClientSecret(res.clientSecret);
-          setReference(res.reference);
-        } else {
-          setError(res.error);
-        }
-      })
-      .catch(() => setError("Impossible de démarrer le paiement. Réessaie."));
-  }, [publishableKey, authLoading, createIntent, email, user]);
-
-  const options = useMemo<StripeElementsOptions>(
-    () => ({ clientSecret: clientSecret ?? "", appearance: { theme: "night" } }),
-    [clientSecret],
-  );
-
-  if (configLoading || authLoading) {
-    return (
-      <div className="flex items-center justify-center py-10">
-        <Loader2 className="size-6 animate-spin text-zinc-400" />
-      </div>
-    );
-  }
-
-  if (!publishableKey || !serverConfigured) {
-    return (
-      <div className="flex flex-col items-center gap-4 py-4 text-center">
-        <i className="fa-solid fa-triangle-exclamation text-2xl text-orange-500" />
-        <p className="text-sm text-zinc-300">
-          Le paiement par carte n'est pas encore activé : les clés Stripe doivent être ajoutées dans
-          les réglages de l'application.
-        </p>
-        <button className="orange-btn" onClick={onCancel}>
-          Fermer
-        </button>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="flex flex-col items-center gap-4 py-4 text-center">
-        <p className="text-sm text-zinc-300">{error}</p>
-        <button className="orange-btn" onClick={onCancel}>
-          Fermer
-        </button>
-      </div>
-    );
-  }
-
-  if (!clientSecret) {
-    return (
-      <div className="flex items-center justify-center py-10">
-        <Loader2 className="size-6 animate-spin text-zinc-400" />
-      </div>
-    );
-  }
-
-  return (
-    <Elements stripe={stripePromise} options={options}>
-      <CheckoutForm email={email} reference={reference!} onDone={onDone} onCancel={onCancel} />
-    </Elements>
-  );
-}
 
 // ------------------------------------------------------------------
 // Original slide (TikTok-style) — video, actions, controls, lock
@@ -617,14 +419,11 @@ function Slide({
 function Paywall({
   open,
   onClose,
-  onPaid,
 }: {
   open: boolean;
   onClose: () => void;
-  onPaid: () => void;
 }) {
   const [mode, setMode] = useState<"idle" | "stripe">("idle");
-  const { user } = useAuth();
 
   useEffect(() => {
     if (open) setMode("idle");
@@ -674,7 +473,21 @@ function Paywall({
               <i className="fa-solid fa-credit-card" />
             </div>
             <h2>Paiement sécurisé</h2>
-            <StripeCheckout email={user?.email ?? ""} onDone={onPaid} onCancel={() => setMode("idle")} />
+            <p>
+              Paiement par carte sur la page sécurisée Stripe (3-D Secure inclus). L'accès Premium
+              s'active automatiquement dès le paiement confirmé.
+            </p>
+            <a
+              className="orange-btn"
+              href={PAYMENT_LINK_URL}
+              target="_top"
+              rel="noopener noreferrer"
+            >
+              <i className="fa-solid fa-lock-open" /> Débloquer maintenant — 9,90 €
+            </a>
+            <button className="close" onClick={() => setMode("idle")}>
+              Retour
+            </button>
           </>
         )}
       </div>
@@ -1001,6 +814,45 @@ export default function Landing() {
     }
   }, [authLoading, isAuthenticated, signIn]);
 
+  // Retour de Stripe Checkout (lien de paiement) : ?session_id=... → vérifier
+  // le paiement côté serveur et activer Premium automatiquement.
+  const verifyCheckoutSession = useAction(api.stripe.verifyCheckoutSession);
+  useEffect(() => {
+    if (authLoading || !isAuthenticated) return;
+    const params = new URLSearchParams(window.location.search);
+    const sessionId = params.get("session_id");
+    if (!sessionId || verifiedSessions.has(sessionId)) return;
+
+    let cancelled = false;
+    const verify = async (attempt: number) => {
+      try {
+        const res = await verifyCheckoutSession({ sessionId });
+        if (cancelled) return;
+        if (res.ok) {
+          verifiedSessions.add(sessionId);
+          const p = new URLSearchParams(window.location.search);
+          p.delete("session_id");
+          const qs = p.toString();
+          window.history.replaceState(null, "", window.location.pathname + (qs ? `?${qs}` : ""));
+          toast.success("Paiement confirmé ! Premium activé 🎉");
+          return;
+        }
+        // Le paiement n'est pas encore visible côté Stripe : on réessaie.
+        if (attempt < 6) {
+          setTimeout(() => void verify(attempt + 1), 4000);
+        } else {
+          toast.error("Paiement pas encore confirmé. Recharge la page dans un instant.");
+        }
+      } catch {
+        if (!cancelled) toast.error("Vérification du paiement impossible. Recharge la page.");
+      }
+    };
+    void verify(0);
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, isAuthenticated, verifyCheckoutSession]);
+
   const feedVideos = useMemo<FeedVideo[]>(() => {
     if (!published) return [];
     return published.map((v) => ({
@@ -1023,10 +875,12 @@ export default function Landing() {
   }, [feedVideos, tab]);
 
   const openPaywall = () => setPaywallOpen(true);
-  const onPaid = () => {
-    setPaywallOpen(false);
-    toast.success("Premium activé ! 🎉 Bienvenue sur Beubeuland.");
-  };
+
+  // Ferme automatiquement le paywall dès que l'accès Premium est actif
+  // (paiement confirmé via le lien Stripe).
+  useEffect(() => {
+    if (isPremium) setPaywallOpen(false);
+  }, [isPremium]);
 
   const checkDev = async () => {
     if (devCode.trim() !== DEV_CODE) {
@@ -1231,7 +1085,7 @@ export default function Landing() {
       <ModelsPage open={modelsOpen} onClose={() => setModelsOpen(false)} />
 
       {/* ---- Paywall + paiement Stripe (original design) ---- */}
-      <Paywall open={paywallOpen} onClose={() => setPaywallOpen(false)} onPaid={onPaid} />
+      <Paywall open={paywallOpen} onClose={() => setPaywallOpen(false)} />
     </div>
   );
 }

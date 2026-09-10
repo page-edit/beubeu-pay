@@ -751,6 +751,284 @@ function UploadModal({
 }
 
 // ------------------------------------------------------------------
+// Panneau Admin (design original : stats, onglets, cartes, listes)
+// ------------------------------------------------------------------
+type AdminTab = "upload" | "videos" | "users" | "warnings" | "messages";
+
+function AdminPanel({
+  open,
+  onClose,
+  onExit,
+  onOpenUpload,
+  mediaUrls,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onExit: () => void;
+  onOpenUpload: () => void;
+  mediaUrls: Record<string, { videoUrl?: string; thumbUrl?: string }> | undefined;
+}) {
+  const [tab, setTab] = useState<AdminTab>("upload");
+  const [city, setCity] = useState(CITIES[0]);
+
+  const stats = useQuery(api.admin.stats, open ? {} : "skip");
+  const videos = useQuery(api.videos.listAll, open && tab === "videos" ? {} : "skip");
+  const users = useQuery(api.admin.listUsers, open && tab === "users" ? {} : "skip");
+  const posts = useQuery(api.admin.listForumPosts, open && tab === "messages" ? {} : "skip");
+
+  const removeVideo = useMutation(api.videos.remove);
+  const removePost = useMutation(api.forum.removePost);
+
+  // Comme l'original : le panneau s'ouvre toujours sur l'onglet Upload.
+  useEffect(() => {
+    if (open) setTab("upload");
+  }, [open]);
+
+  if (!open) return null;
+
+  const deleteVideo = async (id: Id<"videos">) => {
+    try {
+      await removeVideo({ id });
+      toast.success("Vidéo supprimée");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Suppression impossible.");
+    }
+  };
+
+  const deletePost = async (id: Id<"forumPosts">) => {
+    try {
+      await removePost({ id });
+      toast.success("Message supprimé");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Suppression impossible.");
+    }
+  };
+
+  const cityPosts = posts?.filter((p) => p.city === city) ?? [];
+
+  return (
+    <div className="admin-page show" role="dialog" aria-modal="true">
+      <div className="admin-inner">
+        <div className="admin-head">
+          <div>
+            <h1>
+              <i className="fa-solid fa-shield-halved" style={{ color: "#f97316" }} /> Panneau Admin
+            </h1>
+            <p>Surveillance et gestion de Beubeuland</p>
+          </div>
+          <div style={{ display: "flex", gap: 7, alignItems: "center" }}>
+            <button
+              className="admin-close"
+              type="button"
+              style={{ background: "#7f1d1d", color: "#fecaca" }}
+              onClick={onExit}
+            >
+              <i className="fa-solid fa-power-off" /> Quitter
+            </button>
+            <button className="admin-close" type="button" onClick={onClose}>
+              <i className="fa-solid fa-arrow-left" /> Retour
+            </button>
+          </div>
+        </div>
+
+        <div className="admin-stats">
+          <div className="admin-stat">
+            <small>Vidéos</small>
+            <strong>{stats?.videos ?? 0}</strong>
+          </div>
+          <div className="admin-stat">
+            <small>Utilisateurs locaux</small>
+            <strong>{stats?.localUsers ?? 0}</strong>
+          </div>
+          <div className="admin-stat">
+            <small>Avertissements</small>
+            <strong>{stats?.warnings ?? 0}</strong>
+          </div>
+        </div>
+
+        <div className="admin-tabs">
+          {([
+            ["upload", "Upload"],
+            ["videos", "Vidéos"],
+            ["users", "Utilisateurs"],
+            ["warnings", "Avertissements"],
+            ["messages", "Messages"],
+          ] as [AdminTab, string][]).map(([id, label]) => (
+            <button
+              key={id}
+              className={"admin-tab" + (tab === id ? " active" : "")}
+              type="button"
+              onClick={() => setTab(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="admin-card">
+          {tab === "upload" && (
+            <>
+              <div className="admin-card-title">
+                <i className="fa-solid fa-cloud-arrow-up" style={{ color: "#f97316" }} /> Ajouter une vidéo
+              </div>
+              <div style={{ padding: 16 }}>
+                <p className="hint" style={{ margin: "0 0 15px" }}>
+                  L'upload reste réservé à l'administrateur. « Ouvrir l'upload » enregistre la vidéo
+                  sur la plateforme : elle apparaît aussitôt dans le feed avec sa miniature.
+                </p>
+                <button className="orange-btn" type="button" onClick={onOpenUpload}>
+                  <i className="fa-solid fa-upload" /> Ouvrir l'upload
+                </button>
+              </div>
+            </>
+          )}
+
+          {tab === "videos" && (
+            <>
+              <div className="admin-card-title">
+                <i className="fa-solid fa-video" style={{ color: "#f97316" }} /> Vidéos de la plateforme ({
+                  videos?.length ?? 0
+                })
+              </div>
+              <div className="admin-list">
+                {videos === undefined && <div className="admin-empty">Chargement…</div>}
+                {videos?.length === 0 && (
+                  <div className="admin-empty">Aucune vidéo enregistrée sur la plateforme</div>
+                )}
+                {videos?.map((v) => {
+                  const url = mediaUrls?.[v._id]?.videoUrl;
+                  return (
+                    <div key={v._id} className="admin-row">
+                      <div style={{ minWidth: 0 }}>
+                        <div className="admin-row-title">{v.title || "Sans titre"}</div>
+                        <div className="admin-row-sub">
+                          @{v.authorName || "inconnu"} ·{" "}
+                          {new Date(v.createdAt).toLocaleDateString("fr-FR")} · {v.status}
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        {url && (
+                          <button
+                            className="admin-mini"
+                            type="button"
+                            onClick={() => window.open(url, "_blank", "noopener")}
+                          >
+                            <i className="fa-solid fa-play" /> Voir
+                          </button>
+                        )}
+                        <button
+                          className="admin-mini"
+                          type="button"
+                          style={{ background: "#7f1d1d", color: "#fecaca" }}
+                          onClick={() => void deleteVideo(v._id)}
+                        >
+                          <i className="fa-solid fa-trash" /> Supprimer
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          {tab === "users" && (
+            <>
+              <div className="admin-card-title">
+                <i className="fa-solid fa-users" style={{ color: "#f97316" }} /> Utilisateurs
+              </div>
+              <div className="admin-list">
+                {users === undefined && <div className="admin-empty">Chargement…</div>}
+                {users?.length === 0 && <div className="admin-empty">Aucun utilisateur</div>}
+                {users?.map((u) => (
+                  <div key={u._id} className="admin-row">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="admin-row-title">
+                        {u.name || u.email || "Visiteur anonyme"}
+                      </div>
+                      <div className="admin-row-sub">
+                        {u.isAnonymous ? "Session anonyme" : u.email || ""}
+                      </div>
+                    </div>
+                    <span className="admin-mini">{u.premium ? "Premium" : "Actif"}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {tab === "warnings" && (
+            <>
+              <div className="admin-card-title">
+                <i className="fa-solid fa-triangle-exclamation" style={{ color: "#f97316" }} /> Avertissements
+              </div>
+              <div className="admin-list">
+                <div className="admin-empty">Aucun avertissement</div>
+              </div>
+            </>
+          )}
+
+          {tab === "messages" && (
+            <>
+              <div className="admin-card-title">
+                <i className="fa-solid fa-comments" style={{ color: "#f97316" }} /> Modération des messages
+              </div>
+              <div style={{ padding: 14 }}>
+                <p className="hint" style={{ margin: "0 0 12px" }}>
+                  Les messages du forum apparaissent ici en temps réel. Tu peux les supprimer de façon
+                  modératrice.
+                </p>
+                <select
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  style={{
+                    width: "100%",
+                    padding: 11,
+                    border: "1px solid #3f3f46",
+                    borderRadius: 10,
+                    background: "#0f0f11",
+                    color: "#fff",
+                  }}
+                >
+                  {CITIES.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="admin-list">
+                {posts === undefined && <div className="admin-empty">Chargement…</div>}
+                {cityPosts.length === 0 && posts !== undefined && (
+                  <div className="admin-empty">Aucun message.</div>
+                )}
+                {cityPosts.map((p) => (
+                  <div key={p._id} className="admin-row">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="admin-row-title">{p.body}</div>
+                      <div className="admin-row-sub">
+                        {p.city} · {p.authorName} ·{" "}
+                        {new Date(p.createdAt).toLocaleString("fr-FR")}
+                      </div>
+                    </div>
+                    <button
+                      className="admin-mini"
+                      type="button"
+                      style={{ background: "#7f1d1d", color: "#fecaca" }}
+                      onClick={() => void deletePost(p._id)}
+                    >
+                      <i className="fa-solid fa-trash" /> Supprimer
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------
 // Page Modèles (original iframe page)
 // ------------------------------------------------------------------
 function ModelsPage({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -804,8 +1082,11 @@ export default function Landing() {
   const [modelsOpen, setModelsOpen] = useState(false);
   const [devOpen, setDevOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [devCode, setDevCode] = useState("");
   const verifyAdminCode = useMutation(api.admin.verifyAdminCode);
+  const exitAdmin = useMutation(api.admin.exitAdmin);
+  const isAdmin = useQuery(api.admin.isAdmin, { }) === true;
   const [feedEl, setFeedEl] = useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -892,10 +1173,31 @@ export default function Landing() {
       toast.success("Mode admin activé");
       setDevOpen(false);
       setDevCode("");
-      setUploadOpen(true);
+      setAdminOpen(true); // ouvre le panneau admin (onglet Upload par défaut, comme l'original)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Code incorrect");
     }
+  };
+
+  // Comme l'original : le bouton D ouvre le panneau si le mode admin est
+  // déjà actif, sinon il demande le code développeur.
+  const openAdmin = () => {
+    if (isAdmin) {
+      setAdminOpen(true);
+    } else {
+      setDevCode("");
+      setDevOpen(true);
+    }
+  };
+
+  const quitAdmin = async () => {
+    try {
+      await exitAdmin({});
+    } catch {
+      /* la session expire d'elle-même si la requête échoue */
+    }
+    setAdminOpen(false);
+    toast.success("Mode admin désactivé");
   };
 
   return (
@@ -1039,7 +1341,7 @@ export default function Landing() {
       </main>
 
       {/* ---- Bouton développeur (original « D ») ---- */}
-      <button id="devBtn" type="button" title="Mode développeur" onClick={() => setDevOpen(true)}>
+      <button id="devBtn" type="button" title="Mode développeur" onClick={openAdmin}>
         D
       </button>
 
@@ -1077,6 +1379,15 @@ export default function Landing() {
 
       {/* ---- Outil d'upload admin ---- */}
       <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} onUploaded={() => {}} />
+
+      {/* ---- Panneau admin (design original) ---- */}
+      <AdminPanel
+        open={adminOpen}
+        onClose={() => setAdminOpen(false)}
+        onExit={() => void quitAdmin()}
+        onOpenUpload={() => setUploadOpen(true)}
+        mediaUrls={mediaUrls}
+      />
 
       {/* ---- Forum Premium ---- */}
       <ForumModal open={forumOpen} onClose={() => setForumOpen(false)} />

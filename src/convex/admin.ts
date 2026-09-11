@@ -19,7 +19,11 @@ export const isAdmin = query({
   },
 });
 
-/** Verify the developer code and remember the session as admin. */
+/**
+ * Verify the developer code and remember this user as admin.
+ * Persisted server-side (settings table) so the admin panel reopens after a
+ * page reload — same behaviour as the original app's localStorage flag.
+ */
 export const verifyAdminCode = mutation({
   args: { code: v.string() },
   handler: async (ctx, { code }) => {
@@ -28,7 +32,14 @@ export const verifyAdminCode = mutation({
     if (code.trim() !== ADMIN_CODE) {
       throw new Error("Code incorrect");
     }
-    await ctx.db.insert("settings", { key: `admin:${userId}`, value: true });
+    // Idempotent: don't duplicate the setting if admin mode is already active.
+    const existing = await ctx.db
+      .query("settings")
+      .withIndex("by_key", (q) => q.eq("key", `admin:${userId}`))
+      .collect();
+    if (existing.length === 0) {
+      await ctx.db.insert("settings", { key: `admin:${userId}`, value: true });
+    }
     return true;
   },
 });

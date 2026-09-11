@@ -416,80 +416,42 @@ function Slide({
 // ------------------------------------------------------------------
 // Paywall modal (original design + working Stripe checkout)
 // ------------------------------------------------------------------
-function Paywall({
-  open,
-  onClose,
-}: {
-  open: boolean;
-  onClose: () => void;
-}) {
-  const [mode, setMode] = useState<"idle" | "stripe">("idle");
-
-  useEffect(() => {
-    if (open) setMode("idle");
-  }, [open]);
-
+function Paywall({ open, onClose }: { open: boolean; onClose: () => void }) {
   if (!open) return null;
 
   return (
     <div className="paywall show" role="dialog" aria-modal="true">
       <div className="pay-box">
-        {mode === "idle" && (
-          <>
-            <div className="icon">
-              <i className="fa-solid fa-lock" />
-            </div>
-            <h2>Débloque Beubeuland</h2>
-            <p>Tu as regardé les 2 vidéos gratuites. Voici ce que le Premium débloque :</p>
-            <ul className="premium-benefits">
-              <li>
-                <i className="fa-solid fa-check" /> Accès à toutes les vidéos du feed
-              </li>
-              <li>
-                <i className="fa-solid fa-check" /> Fin du flou et des cadenas
-              </li>
-              <li>
-                <i className="fa-solid fa-check" /> Lecture complète sans limite de 2 vidéos
-              </li>
-              <li>
-                <i className="fa-solid fa-check" /> Accès aux contenus réservés aux membres
-              </li>
-              <li>
-                <i className="fa-solid fa-check" /> Forum Premium par ville en temps réel
-              </li>
-            </ul>
-            <button className="orange-btn" type="button" onClick={() => setMode("stripe")}>
-              <i className="fa-solid fa-credit-card" /> Débloquer maintenant — 9,90 €
-            </button>
-            <button className="close" onClick={onClose}>
-              Continuer à regarder les aperçus
-            </button>
-          </>
-        )}
-
-        {mode === "stripe" && (
-          <>
-            <div className="icon">
-              <i className="fa-solid fa-credit-card" />
-            </div>
-            <h2>Paiement sécurisé</h2>
-            <p>
-              Paiement par carte sur la page sécurisée Stripe (3-D Secure inclus). L'accès Premium
-              s'active automatiquement dès le paiement confirmé.
-            </p>
-            <a
-              className="orange-btn"
-              href={PAYMENT_LINK_URL}
-              target="_top"
-              rel="noopener noreferrer"
-            >
-              <i className="fa-solid fa-lock-open" /> Débloquer maintenant — 9,90 €
-            </a>
-            <button className="close" onClick={() => setMode("idle")}>
-              Retour
-            </button>
-          </>
-        )}
+        <div className="icon">
+          <i className="fa-solid fa-lock" />
+        </div>
+        <h2>Débloque Beubeuland</h2>
+        <p>Tu as regardé les 2 vidéos gratuites. Voici ce que l'abonnement Premium débloque :</p>
+        <ul className="premium-benefits">
+          <li>
+            <i className="fa-solid fa-check" /> Accès à toutes les vidéos du feed
+          </li>
+          <li>
+            <i className="fa-solid fa-check" /> Fin du flou et des cadenas
+          </li>
+          <li>
+            <i className="fa-solid fa-check" /> Lecture complète sans limite de 2 vidéos
+          </li>
+          <li>
+            <i className="fa-solid fa-check" /> Accès aux contenus réservés aux membres
+          </li>
+          <li>
+            <i className="fa-solid fa-check" /> Forum Premium par ville en temps réel
+          </li>
+        </ul>
+        {/* Lien Stripe Checkout : paiement hébergé par Stripe (3-D Secure inclus),
+            puis retour automatique sur la plateforme qui active Premium. */}
+        <a className="orange-btn" href={PAYMENT_LINK_URL} target="_top" rel="noopener noreferrer">
+          <i className="fa-solid fa-credit-card" /> S'abonner maintenant
+        </a>
+        <button className="close" onClick={onClose}>
+          Continuer à regarder les aperçus
+        </button>
       </div>
     </div>
   );

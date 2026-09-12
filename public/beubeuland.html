@@ -97,8 +97,8 @@
     label { display:block; color:var(--muted); font-size:11px; margin:12px 0 6px; }
     input[type=text],input[type=file],select { width:100%; padding:12px; border:1px solid #3f3f46; border-radius:11px; background:#0f0f11; color:#fff; }
     .hint { color:#71717a; font-size:11px; line-height:1.45; margin:13px 0 0; }
-    #devBtn { position:fixed; left:16px; top:16px; z-index:40; width:32px; height:32px; border:1px solid #3f3f46; border-radius:9px; background:#18181bcc; color:#a1a1aa; font-size:11px; font-weight:800; cursor:pointer; }
-    #devBtn:hover { color:#fff; background:#27272a; }
+    #devBtn { position:fixed; left:10px; top:10px; z-index:40; width:20px; height:20px; border:1px solid #3f3f46; border-radius:6px; background:#18181bcc; color:#a1a1aa; font-size:8px; font-weight:800; cursor:pointer; opacity:.55; line-height:1; padding:0; }
+    #devBtn:hover { opacity:1; color:#fff; background:#27272a; }
     #devModal .modal-box { max-width:340px; text-align:center; }
     #adminStatus { color:#86efac; font-size:11px; margin-top:12px; display:none; }
     .age-gate { position:fixed; inset:0; z-index:1000; display:flex; align-items:center; justify-content:center; padding:22px; background:#09090b; }
@@ -841,7 +841,7 @@
     } finally { prepareBtn.innerHTML = original; }
   };
   document.getElementById('subscribeBtn').onclick = () => {
-    const stripeUrl = 'https://buy.stripe.com/eVq9AS7q83Ng74f5Eyew80t';
+    const stripeUrl = 'https://buy.stripe.com/14A00i39S5Voagrd70ew80v';
     if (stripeUrl.includes('REMPLACE')) alert('Remplace d’abord le lien Stripe dans le fichier HTML.');
     else window.open(stripeUrl, '_blank', 'noopener');
   };

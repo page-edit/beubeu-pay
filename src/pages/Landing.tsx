@@ -552,39 +552,84 @@ function captureThumb(file: File): Promise<Blob | null> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const video = document.createElement("video");
-    video.preload = "metadata";
-    video.muted = true;
-    video.src = url;
+    let settled = false;
     const cleanup = (blob: Blob | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guard);
       URL.revokeObjectURL(url);
       resolve(blob);
     };
+    // Garde-fou : si le navigateur ne sait pas décoder la vidéo (MOV/HEVC, etc.),
+    // on n'attend jamais indéfiniment — la vidéo est publiée sans miniature.
+    const guard = setTimeout(() => cleanup(null), 8000);
+    video.preload = "metadata";
+    video.muted = true;
+    video.src = url;
     video.onloadeddata = () => {
-      video.currentTime = Math.min(1, (video.duration || 1) / 3);
+      const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 1;
+      try {
+        video.currentTime = Math.min(1, duration / 3);
+      } catch {
+        drawThumb();
+      }
     };
-    video.onseeked = () => {
-      const canvas = document.createElement("canvas");
-      const ratio = video.videoHeight && video.videoWidth ? video.videoHeight / video.videoWidth : 9 / 16;
-      canvas.width = 640;
-      canvas.height = Math.round(640 * ratio);
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return cleanup(null);
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      canvas.toBlob((blob) => cleanup(blob), "image/jpeg", 0.8);
-    };
+    video.onseeked = () => drawThumb();
+    function drawThumb() {
+      try {
+        const canvas = document.createElement("canvas");
+        const ratio = video.videoHeight && video.videoWidth ? video.videoHeight / video.videoWidth : 9 / 16;
+        canvas.width = 640;
+        canvas.height = Math.round(640 * ratio);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return cleanup(null);
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => cleanup(blob), "image/jpeg", 0.8);
+      } catch {
+        cleanup(null);
+      }
+    }
     video.onerror = () => cleanup(null);
   });
 }
 
-async function uploadToStorage(uploadUrl: string, blob: Blob): Promise<Id<"_storage">> {
-  const res = await fetch(uploadUrl, {
-    method: "POST",
-    headers: { "Content-Type": blob.type || "application/octet-stream" },
-    body: blob,
+/**
+ * Envoi du fichier vers le stockage Convex avec progression réelle et timeout.
+ * (Avant : un fetch sans retour — un gros fichier laissait « Enregistrement… »
+ * tourner à l'infini sans aucune indication.)
+ */
+function uploadToStorage(
+  uploadUrl: string,
+  blob: Blob,
+  onProgress?: (pct: number) => void,
+): Promise<Id<"_storage">> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", uploadUrl);
+    xhr.timeout = 5 * 60 * 1000; // garde-fou client (le serveur coupe à 2 min)
+    xhr.setRequestHeader("Content-Type", blob.type || "application/octet-stream");
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100));
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          const json = JSON.parse(xhr.responseText) as { storageId: Id<"_storage"> };
+          resolve(json.storageId);
+        } catch {
+          reject(new Error("Réponse inattendue du serveur après l'envoi."));
+        }
+      } else if (xhr.status === 413) {
+        reject(new Error("Fichier trop lourd — essaie une vidéo plus courte."));
+      } else {
+        reject(new Error(`Échec de l'envoi du fichier (code ${xhr.status}).`));
+      }
+    };
+    xhr.onerror = () => reject(new Error("Connexion interrompue pendant l'envoi. Réessaie."));
+    xhr.ontimeout = () => reject(new Error("Envoi trop long — réduis la taille de la vidéo puis réessaie."));
+    xhr.onabort = () => reject(new Error("Envoi annulé."));
+    xhr.send(blob);
   });
-  if (!res.ok) throw new Error("Échec de l'envoi du fichier");
-  const json = (await res.json()) as { storageId: Id<"_storage"> };
-  return json.storageId;
 }
 
 function UploadModal({
@@ -602,6 +647,8 @@ function UploadModal({
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [step, setStep] = useState("");
+  const [progress, setProgress] = useState<number | null>(null);
 
   if (!open) return null;
 
@@ -610,16 +657,26 @@ function UploadModal({
       toast.error("Sélectionne d'abord une vidéo.");
       return;
     }
+    if (file.size > 500 * 1024 * 1024) {
+      toast.error("Vidéo trop lourde (500 Mo max). Compresse-la puis réessaie.");
+      return;
+    }
     setUploading(true);
+    setProgress(0);
     try {
+      setStep("Préparation de l'envoi…");
       const uploadUrl = await generateUploadUrl();
-      const storageId = await uploadToStorage(uploadUrl, file);
+      setStep(`Envoi de la vidéo (${(file.size / 1024 / 1024).toFixed(1)} Mo)…`);
+      const storageId = await uploadToStorage(uploadUrl, file, (pct) => setProgress(pct));
       let thumbStorageId: Id<"_storage"> | undefined;
+      setStep("Génération de la miniature…");
+      setProgress(null);
       const thumb = await captureThumb(file);
       if (thumb) {
         const thumbUrl = await generateUploadUrl();
         thumbStorageId = await uploadToStorage(thumbUrl, thumb);
       }
+      setStep("Publication dans le feed…");
       await registerVideo({
         title: title.trim() || file.name.replace(/\.[^.]+$/, ""),
         storageId,
@@ -638,6 +695,8 @@ function UploadModal({
       toast.error(err instanceof Error ? err.message : "Échec de l'envoi.");
     } finally {
       setUploading(false);
+      setStep("");
+      setProgress(null);
     }
   };
 
@@ -686,6 +745,34 @@ function UploadModal({
             }}
             src={previewUrl}
           />
+        )}
+        {uploading && (
+          <div style={{ marginTop: 14 }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                gap: 10,
+                fontSize: 12,
+                color: "#a1a1aa",
+                marginBottom: 6,
+              }}
+            >
+              <span>{step || "Enregistrement…"}</span>
+              {progress !== null && <span style={{ color: "#f97316" }}>{progress}%</span>}
+            </div>
+            <div style={{ height: 6, borderRadius: 999, background: "#27272a", overflow: "hidden" }}>
+              <div
+                style={{
+                  height: "100%",
+                  width: `${progress ?? 100}%`,
+                  borderRadius: 999,
+                  background: "linear-gradient(90deg,#f97316,#fb923c)",
+                  transition: "width 200ms ease",
+                }}
+              />
+            </div>
+          </div>
         )}
         <button
           className="orange-btn"

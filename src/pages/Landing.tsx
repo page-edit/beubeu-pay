@@ -131,6 +131,9 @@ function Slide({
   const [comments, setComments] = useState<Comment[]>(() => getComments(video.key));
   const [commentInput, setCommentInput] = useState("");
   const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const renameVideo = useMutation(api.videos.renameVideo);
+  const [editingTitle, setTitleEditing] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
 
   const likeCount = 40 + ((index * 7) % 840) + (liked ? 1 : 0);
   const discRunning = playing && !muted;
@@ -204,6 +207,21 @@ function Slide({
     setCommentInput("");
   };
 
+  const saveTitle = async () => {
+    const clean = titleDraft.trim();
+    if (!clean) {
+      toast.error("Le titre ne peut pas être vide.");
+      return;
+    }
+    try {
+      await renameVideo({ id: video.key as Id<"videos">, title: clean });
+      setTitleEditing(false);
+      toast.success("Titre modifié");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Modification impossible");
+    }
+  };
+
   return (
     <article ref={articleRef} className={"slide" + (locked ? " locked" : "")}>
       <video
@@ -234,7 +252,53 @@ function Slide({
             @{video.authorName} <i className="fa-solid fa-circle-check" />
           </h2>
         </div>
-        <p className="caption">{video.caption}</p>
+        {editingTitle ? (
+          <div className="caption-edit">
+            <input
+              autoFocus
+              type="text"
+              maxLength={120}
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void saveTitle();
+                if (e.key === "Escape") setTitleEditing(false);
+              }}
+              placeholder="Titre de la vidéo"
+            />
+            <button
+              type="button"
+              className="caption-edit-btn ok"
+              title="Enregistrer"
+              onClick={() => void saveTitle()}
+            >
+              <i className="fa-solid fa-check" />
+            </button>
+            <button
+              type="button"
+              className="caption-edit-btn"
+              title="Annuler"
+              onClick={() => setTitleEditing(false)}
+            >
+              <i className="fa-solid fa-xmark" />
+            </button>
+          </div>
+        ) : (
+          <p className="caption">
+            {video.caption}
+            <button
+              className="caption-edit-trigger"
+              type="button"
+              title="Modifier le titre"
+              onClick={() => {
+                setTitleDraft(video.title);
+                setTitleEditing(true);
+              }}
+            >
+              <i className="fa-solid fa-pen" />
+            </button>
+          </p>
+        )}
         <div className="sound">
           <span className="disc">
             <i
@@ -644,51 +708,87 @@ function UploadModal({
   const generateUploadUrl = useMutation(api.videos.generateUploadUrl);
   const registerVideo = useMutation(api.videos.upload);
   const [title, setTitle] = useState("");
-  const [file, setFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [previews, setPreviews] = useState<{ file: File; url: string }[]>([]);
   const [uploading, setUploading] = useState(false);
   const [step, setStep] = useState("");
   const [progress, setProgress] = useState<number | null>(null);
 
   if (!open) return null;
 
-  const handleSave = async () => {
-    if (!file) {
-      toast.error("Sélectionne d'abord une vidéo.");
-      return;
+  const handleFiles = (selected: FileList | null) => {
+    const picked = selected ? Array.from(selected) : [];
+    const tooBig = picked.filter((f) => f.size > 500 * 1024 * 1024);
+    const ok = picked.filter((f) => f.size <= 500 * 1024 * 1024);
+    if (tooBig.length > 0) {
+      toast.error(
+        `${tooBig.length} vidéo(s) trop lourde(s) (500 Mo max) : ${tooBig
+          .map((f) => f.name)
+          .join(", ")} — compresse-les puis réessaie.`,
+      );
     }
-    if (file.size > 500 * 1024 * 1024) {
-      toast.error("Vidéo trop lourde (500 Mo max). Compresse-la puis réessaie.");
+    if (ok.length === 0) return;
+    setFiles(ok);
+    setPreviews((prev) => {
+      prev.forEach((p) => URL.revokeObjectURL(p.url));
+      return ok.map((file) => ({ file, url: URL.createObjectURL(file) }));
+    });
+  };
+
+  const handleSave = async () => {
+    if (files.length === 0) {
+      toast.error("Sélectionne d'abord au moins une vidéo.");
       return;
     }
     setUploading(true);
     setProgress(0);
     try {
-      setStep("Préparation de l'envoi…");
-      const uploadUrl = await generateUploadUrl();
-      setStep(`Envoi de la vidéo (${(file.size / 1024 / 1024).toFixed(1)} Mo)…`);
-      const storageId = await uploadToStorage(uploadUrl, file, (pct) => setProgress(pct));
-      let thumbStorageId: Id<"_storage"> | undefined;
-      setStep("Génération de la miniature…");
-      setProgress(null);
-      const thumb = await captureThumb(file);
-      if (thumb) {
-        const thumbUrl = await generateUploadUrl();
-        thumbStorageId = await uploadToStorage(thumbUrl, thumb);
+      const sharedTitle = title.trim();
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        const label =
+          files.length > 1 ? `(${i + 1}/${files.length}) ${file.name}` : file.name;
+        setStep(`Préparation de l'envoi — ${label}…`);
+        const uploadUrl = await generateUploadUrl();
+        setStep(
+          `Envoi de ${label} (${(file.size / 1024 / 1024).toFixed(1)} Mo)…`,
+        );
+        const storageId = await uploadToStorage(uploadUrl, file, (pct) =>
+          setProgress(pct),
+        );
+        let thumbStorageId: Id<"_storage"> | undefined;
+        setStep(`Génération de la miniature — ${label}…`);
+        setProgress(null);
+        const thumb = await captureThumb(file);
+        if (thumb) {
+          const thumbUrl = await generateUploadUrl();
+          thumbStorageId = await uploadToStorage(thumbUrl, thumb);
+        }
+        setStep(`Publication dans le feed — ${label}…`);
+        await registerVideo({
+          title:
+            sharedTitle ||
+            (files.length > 1
+              ? file.name.replace(/\.[^.]+$/, "")
+              : sharedTitle || file.name.replace(/\.[^.]+$/, "")),
+          storageId,
+          thumbStorageId,
+          mimeType: file.type || undefined,
+          size: file.size,
+          authorName: "Beubeuland",
+        });
       }
-      setStep("Publication dans le feed…");
-      await registerVideo({
-        title: title.trim() || file.name.replace(/\.[^.]+$/, ""),
-        storageId,
-        thumbStorageId,
-        mimeType: file.type || undefined,
-        size: file.size,
-        authorName: "Beubeuland",
-      });
-      toast.success("Vidéo enregistrée — elle apparaît maintenant dans le feed.");
+      toast.success(
+        files.length > 1
+          ? `${files.length} vidéos enregistrées — elles apparaissent maintenant dans le feed.`
+          : "Vidéo enregistrée — elle apparaît maintenant dans le feed.",
+      );
       setTitle("");
-      setFile(null);
-      setPreviewUrl(null);
+      setFiles([]);
+      setPreviews((prev) => {
+        prev.forEach((p) => URL.revokeObjectURL(p.url));
+        return [];
+      });
       onUploaded();
       onClose();
     } catch (err) {
@@ -711,40 +811,65 @@ function UploadModal({
             <i className="fa-solid fa-xmark" />
           </button>
         </div>
-        <label htmlFor="videoTitle">Titre (facultatif : nom du fichier par défaut)</label>
+        <label htmlFor="videoTitle">
+          Titre (facultatif : appliqué à toutes, sinon nom du fichier)
+        </label>
         <input
           id="videoTitle"
           type="text"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="Titre de la vidéo"
+          placeholder="Titre commun aux vidéos"
         />
-        <label htmlFor="videoFile">Fichier vidéo</label>
+        <label htmlFor="videoFile">Fichiers vidéo (plusieurs possibles)</label>
         <input
           id="videoFile"
           type="file"
           accept="video/*"
-          onChange={(e) => {
-            const f = e.target.files?.[0] ?? null;
-            setFile(f);
-            if (previewUrl) URL.revokeObjectURL(previewUrl);
-            setPreviewUrl(f ? URL.createObjectURL(f) : null);
-          }}
+          multiple
+          onChange={(e) => handleFiles(e.target.files)}
         />
-        {previewUrl && (
-          <video
-            controls
-            playsInline
-            style={{
-              width: "100%",
-              maxHeight: 180,
-              objectFit: "contain",
-              background: "#000",
-              borderRadius: 12,
-              marginTop: 12,
-            }}
-            src={previewUrl}
-          />
+        {previews.length > 0 && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
+            {previews.map((p, i) => (
+              <div
+                key={p.url + i}
+                style={{
+                  position: "relative",
+                  width: 96,
+                  height: 150,
+                  borderRadius: 10,
+                  overflow: "hidden",
+                  background: "#000",
+                  border: "1px solid #3f3f46",
+                }}
+              >
+                <video
+                  muted
+                  playsInline
+                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                  src={p.url}
+                />
+                <span
+                  style={{
+                    position: "absolute",
+                    bottom: 4,
+                    left: 0,
+                    right: 0,
+                    fontSize: 9,
+                    color: "#fff",
+                    background: "rgba(0,0,0,.55)",
+                    padding: "1px 4px",
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  {p.file.name}
+                </span>
+              </div>
+            ))}
+          </div>
         )}
         {uploading && (
           <div style={{ marginTop: 14 }}>
@@ -786,13 +911,16 @@ function UploadModal({
             </>
           ) : (
             <>
-              <i className="fa-solid fa-floppy-disk" /> Enregistrer la vidéo
+              <i className="fa-solid fa-floppy-disk" />{" "}
+              {files.length > 1
+                ? `Enregistrer les ${files.length} vidéos`
+                : "Enregistrer la vidéo"}
             </>
           )}
         </button>
         <p className="hint">
-          La vidéo est enregistrée sur la plateforme et publiée aussitôt dans le feed, avec miniature
-          automatique.
+          Plusieurs vidéos possibles : elles sont publiées une par une, dans l'ordre, avec miniature
+          automatique. Tu pourras renommer chaque titre directement dans le feed (icône crayon).
         </p>
       </div>
     </div>

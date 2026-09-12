@@ -128,6 +128,21 @@ export const listAll = query({
   },
 });
 
+/**
+ * Public (any signed-in visitor): rename a video's title.
+ * Applies to every visitor — titles are shared platform-wide, like the original app.
+ */
+export const renameVideo = mutation({
+  args: { id: v.id("videos"), title: v.string() },
+  handler: async (ctx, { id, title }) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Connecte-toi d'abord.");
+    const clean = title.trim().slice(0, 120);
+    if (!clean) throw new Error("Le titre ne peut pas être vide.");
+    await ctx.db.patch(id, { title: clean });
+  },
+});
+
 /** Admin: publish / remove a video. */
 export const setStatus = mutation({
   args: { id: v.id("videos"), status: v.string() },

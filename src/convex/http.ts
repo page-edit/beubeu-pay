@@ -25,7 +25,7 @@ function jsonResponse(body: string, status: number): Response {
 }
 
 /**
- * GET /verify_stripe_session?session_id=cs_live_...&amount=990
+ * GET /verify_stripe_session?session_id=cs_live_...&amount=300
  * Public endpoint used by the standalone HTML platform: verifies a Stripe
  * Checkout Session (Payment Link) server-side and records the payment.
  * Returns { ok: true } only when the session is really paid and the amount

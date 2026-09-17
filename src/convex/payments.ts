@@ -84,14 +84,14 @@ export const recordSucceeded = internalMutation({
       createdAt: now,
     });
 
-    // Grant premium for 30 days to the paying session/user.
+    // Grant premium for 2 months (60 days) to the paying session/user.
     if (payment.sessionId) {
       const session = await ctx.db.get(payment.sessionId);
       if (session?.userId) {
         const user = await ctx.db.get(session.userId);
         if (user) {
           const base = user.premiumUntil && user.premiumUntil > now ? user.premiumUntil : now;
-          await ctx.db.patch(user._id, { premiumUntil: base + 30 * 24 * 3600 * 1000 });
+          await ctx.db.patch(user._id, { premiumUntil: base + 60 * 24 * 3600 * 1000 });
         }
       }
     } else if (payment.userId) {
@@ -156,12 +156,12 @@ export const sendReceipt = internalAction({
         `Merci pour ton débloquage Beubeuland Premium !\n\n` +
         `Montant : ${formatted} ${currency.toUpperCase()}\n` +
         `Référence : ${reference}\n\n` +
-        `Accès Premium actif 30 jours : toutes les vidéos, forum Premium par ville.\n\n` +
+        `Accès Premium actif 2 mois : toutes les vidéos, forum Premium par ville.\n\n` +
         `Beubeuland`,
       html:
         `<div style="font-family:system-ui,sans-serif;max-width:520px">` +
         `<h2 style="color:#a855f7">Beubeuland Premium 💜</h2>` +
-        `<p>Merci ! Ton accès Premium est actif <b>30 jours</b>.</p>` +
+        `<p>Merci ! Ton accès Premium est actif <b>2 mois</b>.</p>` +
         `<table style="width:100%;border-collapse:collapse">` +
         `<tr><td style="padding:6px 0;color:#666">Montant</td><td style="text-align:right"><b>${formatted} ${currency.toUpperCase()}</b></td></tr>` +
         `<tr><td style="padding:6px 0;color:#666">Référence</td><td style="text-align:right">${reference}</td></tr>` +

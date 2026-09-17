@@ -14,7 +14,7 @@ const DEV_CODE = "sil55201";
 const MODELS_URL = "https://page-edit.github.io/Exclus/";
 const TELEGRAM_URL = "https://t.me/access135";
 /** Lien de paiement Stripe (Payment Link) — redirige vers la plateforme après paiement. */
-const PAYMENT_LINK_URL = "https://buy.stripe.com/14A00i39S5Voagrd70ew80v";
+const PAYMENT_LINK_URL = "https://buy.stripe.com/14AaEW11K83w9cnc2Wew814";
 const CITIES = ["Bruxelles", "Liège", "Charleroi", "Namur", "Gand", "Anvers", "Bruges"];
 
 type FeedVideo = {
@@ -414,8 +414,8 @@ function Slide({
             <i className="fa-solid fa-lock" />
             <h2>Contenu réservé</h2>
             <p>
-              Les 2 premières vidéos sont gratuites. Débloque l'accès pour continuer à regarder sans
-              limite.
+              Les 2 premières vidéos sont gratuites. Accède à toutes les autres pour seulement 3 €
+              pour 2 mois.
             </p>
             <button className="orange-btn unlock" type="button" onClick={onUnlockClick}>
               <i className="fa-solid fa-unlock" /> Débloquer les vidéos
@@ -490,16 +490,16 @@ function Paywall({ open, onClose }: { open: boolean; onClose: () => void }) {
           <i className="fa-solid fa-lock" />
         </div>
         <h2>Débloque Beubeuland</h2>
-        <p>Tu as regardé les 2 vidéos gratuites. Voici ce que l'abonnement Premium débloque :</p>
+        <p>Tu as regardé les 2 vidéos gratuites. Pour accéder aux autres vidéos :</p>
         <ul className="premium-benefits">
+          <li>
+            <i className="fa-solid fa-check" /> <b>3 € pour 2 mois</b> d'accès complet
+          </li>
           <li>
             <i className="fa-solid fa-check" /> Accès à toutes les vidéos du feed
           </li>
           <li>
             <i className="fa-solid fa-check" /> Fin du flou et des cadenas
-          </li>
-          <li>
-            <i className="fa-solid fa-check" /> Lecture complète sans limite de 2 vidéos
           </li>
           <li>
             <i className="fa-solid fa-check" /> Accès aux contenus réservés aux membres

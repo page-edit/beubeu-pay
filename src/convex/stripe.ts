@@ -22,13 +22,13 @@ export const createPaymentIntent = action({
       return { ok: false as const, error: "Stripe n'est pas configuré (STRIPE_SECRET_KEY manquante)." };
     }
     const intent = await getStripe().paymentIntents.create({
-      amount: 990, // €9.90
+      amount: 300, // €3.00 — 2 mois d'accès Premium
       currency: "eur",
       automatic_payment_methods: { enabled: true },
       receipt_email: args.email,
-      description: "Beubeuland Premium — 30 jours",
+      description: "Beubeuland Premium — 2 mois",
       metadata: {
-        product: "beubeuland_premium_30d",
+        product: "beubeuland_premium_2m",
         userId: args.userId ?? "",
         email: args.email ?? "",
       },
@@ -95,7 +95,7 @@ export const verifyCheckoutSession = action({
     }
     const userId = await getAuthUserId(ctx);
     const email = session.customer_details?.email ?? session.customer_email ?? undefined;
-    const amountTotal = session.amount_total ?? 990;
+    const amountTotal = session.amount_total ?? 300;
     const currency = session.currency ?? "eur";
     await ctx.runMutation(internal.payments.recordSucceeded, {
       provider: "stripe",
@@ -141,7 +141,7 @@ export const handleWebhookEvent = internalAction({
         provider: "stripe",
         reference,
         email,
-        amountTotal: 990,
+        amountTotal: 300,
         currency: "eur",
         status: "failed",
       });
@@ -150,7 +150,7 @@ export const handleWebhookEvent = internalAction({
         provider: "stripe",
         reference,
         email,
-        amountTotal: 990,
+        amountTotal: 300,
         currency: "eur",
         status: "canceled",
       });

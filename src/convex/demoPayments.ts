@@ -27,7 +27,7 @@ export const confirmDemoPayment = mutation({
       reference,
       userId,
       email,
-      amountTotal: 990,
+      amountTotal: 300,
       currency: "eur",
       status: "succeeded",
       cardBrand: "visa",
@@ -38,7 +38,7 @@ export const confirmDemoPayment = mutation({
     const user = await ctx.db.get(userId);
     if (user) {
       const base = user.premiumUntil && user.premiumUntil > now ? user.premiumUntil : now;
-      await ctx.db.patch(user._id, { premiumUntil: base + 30 * 24 * 3600 * 1000 });
+      await ctx.db.patch(user._id, { premiumUntil: base + 60 * 24 * 3600 * 1000 });
     }
     return reference;
   },

@@ -177,6 +177,23 @@ export function InstrumentationProvider({
   useEffect(() => {
     const handleError = async (event: ErrorEvent) => {
       try {
+        // Cross-origin scripts (preview-host connectors, browser extensions, CDN
+        // widgets) can throw with every detail hidden by the browser: the event
+        // arrives as "Script error." with no stack and no filename. These are
+        // not actionable and do not come from this app's code, so they must not
+        // block the UI with the error dialog.
+        const maskedCrossOriginError =
+          event.message === "Script error." ||
+          (event.message.includes("Script error") && !event.error && !event.filename);
+        if (maskedCrossOriginError) {
+          console.warn(
+            "Ignored a cross-origin 'Script error.' — the browser hides its details " +
+              "because it comes from another origin (preview host / extension), not from this app.",
+          );
+          event.preventDefault();
+          return;
+        }
+
         console.log(event);
         event.preventDefault();
         setError({
@@ -206,15 +223,17 @@ export function InstrumentationProvider({
         console.error(event);
 
         if (import.meta.env.VITE_VLY_APP_ID) {
+          const reason = event.reason as { message?: string; stack?: string } | undefined;
           await reportErrorToVly({
-            error: event.reason.message,
-            stackTrace: event.reason.stack,
+            error: reason?.message ?? String(event.reason ?? "Unknown promise rejection"),
+            stackTrace: reason?.stack,
           });
         }
 
+        const reason = event.reason as { message?: string; stack?: string } | undefined;
         setError({
-          error: event.reason.message,
-          stack: event.reason.stack,
+          error: reason?.message ?? String(event.reason ?? "Unknown promise rejection"),
+          stack: reason?.stack ?? "",
         });
       } catch (error) {
         console.error("Error in handleRejection:", error);

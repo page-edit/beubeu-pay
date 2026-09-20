@@ -15,9 +15,9 @@ const MODELS_URL = "https://page-edit.github.io/Exclus/";
 const TELEGRAM_URL = "https://t.me/access135";
 /** Lien de paiement Stripe (Payment Link) — redirige vers la plateforme après paiement. */
 const PAYMENT_LINK_URL = "https://buy.stripe.com/14AaEW11K83w9cnc2Wew814";
-/** Pop-ups d'urgence : 4 affichages, toutes les 30 s, seulement si non-premium. */
+/** Pop-ups d'urgence : 4 affichages, toutes les 10 s, seulement si non-premium. */
 const POPUP_MAX_SHOWS = 4;
-const POPUP_INTERVAL_MS = 30_000;
+const POPUP_INTERVAL_MS = 10_000;
 const CITIES = ["Bruxelles", "Liège", "Charleroi", "Namur", "Gand", "Anvers", "Bruges"];
 
 type FeedVideo = {
@@ -1269,7 +1269,7 @@ export default function Landing() {
   const isAdmin = useQuery(api.admin.isAdmin, { }) === true;
   const [feedEl, setFeedEl] = useState<HTMLDivElement | null>(null);
 
-  // ---- Pop-ups d'urgence (4× toutes les 30 s) puis bandeau discret ----
+  // ---- Pop-ups d'urgence (4× toutes les 10 s) puis bandeau discret ----
   const [popupVisible, setPopupVisible] = useState(false);
   const [popupSequenceDone, setPopupSequenceDone] = useState(false);
   const [showBanner, setShowBanner] = useState(false);

@@ -291,7 +291,7 @@
   </div>
 </div>
 
-<!-- Pop-up d'urgence (4× toutes les 30 s) -->
+<!-- Pop-up d'urgence (4× toutes les 10 s) -->
 <div class="promo-popup" id="promoPopup" role="alert" style="display:none">
   <div class="promo-flash">🔥 OFFRE FLASH</div>
   <button class="promo-x" id="promoClose" aria-label="Fermer">✕</button>
@@ -984,7 +984,7 @@
       alert('Paiement confirmé : le mode Premium est activé.');
     }catch(error){ console.error('Vérification Stripe:',error); alert('Le paiement n’a pas encore pu être vérifié. Consulte ton e-mail ou réessaie dans quelques instants.'); }
   }
-  /* ---- Pop-ups d'urgence (4× toutes les 30 s) puis bandeau discret ---- */
+  /* ---- Pop-ups d'urgence (4× toutes les 10 s) puis bandeau discret ---- */
   function initPromo(){
     if (localStorage.getItem('beubeuland_premium') === 'true') return;
     const popup = document.getElementById('promoPopup');
@@ -1003,10 +1003,10 @@
       if (shown >= 4) {
         setTimeout(() => { closePopup(); banner.style.display = 'flex'; }, 9000);
       } else {
-        setTimeout(run, 30000);
+        setTimeout(run, 10000);
       }
     };
-    setTimeout(run, 30000); // 1er pop-up après 30 s
+    setTimeout(run, 10000); // 1er pop-up après 10 s
   }
   function initAgeGate(){
     const gate=document.getElementById('ageGate');

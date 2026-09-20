@@ -15,6 +15,9 @@ const MODELS_URL = "https://page-edit.github.io/Exclus/";
 const TELEGRAM_URL = "https://t.me/access135";
 /** Lien de paiement Stripe (Payment Link) — redirige vers la plateforme après paiement. */
 const PAYMENT_LINK_URL = "https://buy.stripe.com/14AaEW11K83w9cnc2Wew814";
+/** Pop-ups d'urgence : 4 affichages, toutes les 30 s, seulement si non-premium. */
+const POPUP_MAX_SHOWS = 4;
+const POPUP_INTERVAL_MS = 30_000;
 const CITIES = ["Bruxelles", "Liège", "Charleroi", "Namur", "Gand", "Anvers", "Bruges"];
 
 type FeedVideo = {
@@ -493,19 +496,19 @@ function Paywall({ open, onClose }: { open: boolean; onClose: () => void }) {
         <p>Tu as regardé les 2 vidéos gratuites. Pour accéder aux autres vidéos :</p>
         <ul className="premium-benefits">
           <li>
-            <i className="fa-solid fa-check" /> <b>3 € pour 2 mois</b> d'accès complet
+            💶 <b>3 € pour 2 mois</b> seulement — accès complet
           </li>
           <li>
-            <i className="fa-solid fa-check" /> Accès à toutes les vidéos du feed
+            🔥 Accès au <b>forum des plans cul dans toute la Belgique</b>
           </li>
           <li>
-            <i className="fa-solid fa-check" /> Fin du flou et des cadenas
+            ✈️ Accès au <b>Telegram privé Beubeuland</b>
           </li>
           <li>
-            <i className="fa-solid fa-check" /> Accès aux contenus réservés aux membres
+            💎 Accès au <b>contenu exclusif des modèles Beubeuland</b>
           </li>
           <li>
-            <i className="fa-solid fa-check" /> Forum Premium par ville en temps réel
+            🎬 Toutes les vidéos sans flou ni cadenas
           </li>
         </ul>
         {/* Lien Stripe Checkout : paiement hébergé par Stripe (3-D Secure inclus),
@@ -1266,6 +1269,53 @@ export default function Landing() {
   const isAdmin = useQuery(api.admin.isAdmin, { }) === true;
   const [feedEl, setFeedEl] = useState<HTMLDivElement | null>(null);
 
+  // ---- Pop-ups d'urgence (4× toutes les 30 s) puis bandeau discret ----
+  const [popupVisible, setPopupVisible] = useState(false);
+  const [popupSequenceDone, setPopupSequenceDone] = useState(false);
+  const [showBanner, setShowBanner] = useState(false);
+  const promoActive = isPremium;
+
+  useEffect(() => {
+    if (promoActive || popupSequenceDone) return;
+    let shown = 0;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const run = () => {
+      shown += 1;
+      setPopupVisible(true);
+      // Le pop-up se referme seul après 8 s s'il n'a pas été traité,
+      // pour pouvoir réapparaître au prochain tour (30 s plus tard).
+      timers.push(setTimeout(() => setPopupVisible(false), 8_000));
+      if (shown >= POPUP_MAX_SHOWS) {
+        // Les 4 pop-ups sont passés → bascule sur le bandeau discret.
+        timers.push(
+          setTimeout(() => {
+            setPopupVisible(false);
+            setPopupSequenceDone(true);
+          }, 9_000),
+        );
+      } else {
+        timers.push(setTimeout(run, POPUP_INTERVAL_MS));
+      }
+    };
+    timers.push(setTimeout(run, POPUP_INTERVAL_MS));
+    return () => timers.forEach(clearTimeout);
+  }, [promoActive, popupSequenceDone]);
+
+  useEffect(() => {
+    setShowBanner(!promoActive && popupSequenceDone);
+    if (promoActive) setPopupVisible(false);
+  }, [promoActive, popupSequenceDone]);
+
+  const handlePopupAction = () => {
+    setPopupVisible(false);
+    setPopupSequenceDone(true);
+    setPaywallOpen(true);
+  };
+
+  const handlePopupDismiss = () => {
+    setPopupVisible(false);
+  };
+
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
       void signIn("anonymous").catch(() => {});
@@ -1574,6 +1624,40 @@ export default function Landing() {
 
       {/* ---- Paywall + paiement Stripe (original design) ---- */}
       <Paywall open={paywallOpen} onClose={() => setPaywallOpen(false)} />
+
+      {/* ---- Pop-ups d'urgence 3 € / 2 mois (4× puis bandeau discret) ---- */}
+      {popupVisible && !isPremium && (
+        <div className="promo-popup" role="alert">
+          <div className="promo-flash">🔥 OFFRE FLASH</div>
+          <button className="promo-x" aria-label="Fermer" onClick={handlePopupDismiss}>
+            ✕
+          </button>
+          <h3>3 € pour 2 mois ⏰</h3>
+          <p className="promo-msg">
+            Accès complet à Beubeuland : toutes les vidéos sans flou, le forum des plans cul dans
+            toute la Belgique, le Telegram privé et le contenu exclusif des modèles.
+          </p>
+          <button className="orange-btn promo-cta" type="button" onClick={handlePopupAction}>
+            💳 En profiter maintenant
+          </button>
+          <button className="close" type="button" onClick={handlePopupDismiss}>
+            Plus tard
+          </button>
+        </div>
+      )}
+      {showBanner && !isPremium && (
+        <button
+          type="button"
+          className="promo-banner"
+          onClick={() => {
+            setShowBanner(false);
+            setPaywallOpen(true);
+          }}
+        >
+          <span className="promo-banner-dot" /> Accès complet 3 € pour 2 mois — offre limitée
+          <span className="promo-banner-arrow">→</span>
+        </button>
+      )}
     </div>
   );
 }

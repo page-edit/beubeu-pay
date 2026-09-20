@@ -159,6 +159,22 @@
     @media(max-width:450px){ .admin-stats{grid-template-columns:1fr 1fr 1fr}.admin-stat strong{font-size:18px}.admin-page{padding:12px} }
     @media (max-width:599px) { .topbar { padding-left:50px; } } /* laisse la place au bouton admin en haut à gauche */
     @media (min-width:600px) { .feed { border-left:8px solid #18181b; border-right:8px solid #18181b; border-radius:28px 28px 0 0; } }
+
+    /* ---- Pop-up d'urgence (offre 3 € / 2 mois) ---- */
+    .promo-popup { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); width:min(88vw,360px); background:#18181b; border:1px solid #f9731655; border-radius:20px; padding:22px 20px 18px; text-align:center; z-index:200; box-shadow:0 0 0 100vmax #0008, 0 18px 60px #000c; animation:promoPop .35s cubic-bezier(.16,1,.3,1); }
+    @keyframes promoPop { from{opacity:0;transform:translate(-50%,-50%) scale(.85)} to{opacity:1;transform:translate(-50%,-50%) scale(1)} }
+    .promo-flash { display:inline-block; background:linear-gradient(90deg,#f97316,#fb923c); color:#111; font-size:11px; font-weight:900; letter-spacing:.08em; padding:5px 14px; border-radius:999px; margin-bottom:10px; animation:promoBlink 1.1s ease-in-out infinite; }
+    @keyframes promoBlink { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.55;transform:scale(.96)} }
+    .promo-popup h3 { margin:0 0 8px; font-size:24px; font-weight:900; color:#f97316; }
+    .promo-msg { margin:0 0 16px; font-size:13px; line-height:1.55; color:#d4d4d8; }
+    .promo-cta { width:100%; font-weight:800; animation:promoPulse 1.6s ease-in-out infinite; }
+    @keyframes promoPulse { 0%,100%{transform:scale(1)} 50%{transform:scale(1.03)} }
+    .promo-x { position:absolute; top:10px; right:12px; border:0; background:#27272a; color:#a1a1aa; width:26px; height:26px; border-radius:50%; cursor:pointer; font-size:12px; line-height:1; }
+    /* ---- Bandeau discret permanent (après les 4 pop-ups) ---- */
+    .promo-banner { position:fixed; bottom:calc(14px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:8px; width:max-content; max-width:92vw; background:#18181bf2; border:1px solid #f9731666; color:#fdba74; font-weight:700; font-size:12px; padding:9px 14px; border-radius:999px; z-index:90; cursor:pointer; box-shadow:0 8px 30px #000a; animation:promoSlideUp .4s cubic-bezier(.16,1,.3,1); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    @keyframes promoSlideUp { from{opacity:0;transform:translate(-50%,16px)} to{opacity:1;transform:translate(-50%,0)} }
+    .promo-banner-dot { width:8px; height:8px; border-radius:50%; background:#f97316; animation:promoBlink 1.1s ease-in-out infinite; flex-shrink:0; }
+    .promo-banner-arrow { color:#f97316; font-weight:900; flex-shrink:0; }
   </style>
 </head>
 <body>
@@ -263,17 +279,36 @@
     <h2>Débloque Beubeuland</h2>
     <p>Tu as regardé les 2 vidéos gratuites. Pour accéder aux autres vidéos :</p>
     <ul class="premium-benefits">
-      <li><i class="fa-solid fa-check"></i> <b>3 € pour 2 mois</b> d’accès complet</li>
-      <li><i class="fa-solid fa-check"></i> Accès à toutes les vidéos du feed</li>
-      <li><i class="fa-solid fa-check"></i> Fin du flou et des cadenas</li>
-      <li><i class="fa-solid fa-check"></i> Accès aux contenus réservés aux membres</li>
-      <li><i class="fa-solid fa-check"></i> Forum Premium par ville en temps réel</li>
+      <li>💶 <b>3 € pour 2 mois</b> seulement — accès complet</li>
+      <li>🔥 Accès au <b>forum des plans cul dans toute la Belgique</b></li>
+      <li>✈️ Accès au <b>Telegram privé Beubeuland</b></li>
+      <li>💎 Accès au <b>contenu exclusif des modèles Beubeuland</b></li>
+      <li>🎬 Toutes les vidéos sans flou ni cadenas</li>
     </ul>
     <!-- Remplace cette URL par ton lien Stripe Checkout -->
     <button class="orange-btn" id="subscribeBtn" type="button"><i class="fa-solid fa-credit-card"></i> S'abonner maintenant</button>
     <button class="close" id="closePaywall">Continuer à regarder les aperçus</button>
   </div>
 </div>
+
+<!-- Pop-up d'urgence (4× toutes les 30 s) -->
+<div class="promo-popup" id="promoPopup" role="alert" style="display:none">
+  <div class="promo-flash">🔥 OFFRE FLASH</div>
+  <button class="promo-x" id="promoClose" aria-label="Fermer">✕</button>
+  <h3>3 € pour 2 mois ⏰</h3>
+  <p class="promo-msg">
+    Accès complet à Beubeuland : toutes les vidéos sans flou, le forum des plans cul dans toute la
+    Belgique, le Telegram privé et le contenu exclusif des modèles.
+  </p>
+  <button class="orange-btn promo-cta" id="promoCta" type="button">💳 En profiter maintenant</button>
+  <button class="close" id="promoLater" type="button">Plus tard</button>
+</div>
+
+<!-- Bandeau discret (après les 4 pop-ups) -->
+<button class="promo-banner" id="promoBanner" type="button" style="display:none">
+  <span class="promo-banner-dot"></span> Accès complet 3 € pour 2 mois — offre limitée
+  <span class="promo-banner-arrow">→</span>
+</button>
 
 <div class="modal" id="uploadModal" role="dialog" aria-modal="true">
   <div class="modal-box">
@@ -949,6 +984,30 @@
       alert('Paiement confirmé : le mode Premium est activé.');
     }catch(error){ console.error('Vérification Stripe:',error); alert('Le paiement n’a pas encore pu être vérifié. Consulte ton e-mail ou réessaie dans quelques instants.'); }
   }
+  /* ---- Pop-ups d'urgence (4× toutes les 30 s) puis bandeau discret ---- */
+  function initPromo(){
+    if (localStorage.getItem('beubeuland_premium') === 'true') return;
+    const popup = document.getElementById('promoPopup');
+    const banner = document.getElementById('promoBanner');
+    const closePopup = () => { popup.style.display = 'none'; };
+    const hideBanner = () => { banner.style.display = 'none'; };
+    document.getElementById('promoClose').onclick = closePopup;
+    document.getElementById('promoLater').onclick = closePopup;
+    document.getElementById('promoCta').onclick = () => { closePopup(); openPaywall(); };
+    banner.onclick = () => { hideBanner(); openPaywall(); };
+    let shown = 0;
+    const run = () => {
+      shown += 1;
+      popup.style.display = 'block';
+      setTimeout(closePopup, 8000); // auto-fermeture pour le tour suivant
+      if (shown >= 4) {
+        setTimeout(() => { closePopup(); banner.style.display = 'flex'; }, 9000);
+      } else {
+        setTimeout(run, 30000);
+      }
+    };
+    setTimeout(run, 30000); // 1er pop-up après 30 s
+  }
   function initAgeGate(){
     const gate=document.getElementById('ageGate');
     const AGE_VERIFICATION_TTL = 60 * 60 * 1000; // 1 heure
@@ -964,12 +1023,14 @@
       localStorage.setItem('beubeuland_age_verified_at', String(Date.now()));
       gate.classList.add('hidden');
       verifyStripeReturn();
+      initPromo(); // démarre les pop-ups d'urgence une fois l'âge confirmé
     };
     document.getElementById('leaveAge').onclick=()=>{
       gate.innerHTML='<div class="age-card"><h1>Accès refusé</h1><p>Cette plateforme est réservée aux personnes majeures.</p></div>';
     };
   }
   initAgeGate();
+  if (localStorage.getItem('beubeuland_age_verified_at')) initPromo();
 </script>
 </body>
 </html>

@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#09090b" />
   <title>Beubeuland • TikTok</title>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
-  <script type="module" crossorigin src="/assets/index-B3jTjRGN.js"></script>
+  <script type="module" crossorigin src="/assets/index-D2fL3E7o.js"></script>
   <link rel="modulepreload" crossorigin href="/assets/framer-motion-DfXMriiy.js">
   <link rel="modulepreload" crossorigin href="/assets/radix-ui-Cao2NFcs.js">
   <link rel="modulepreload" crossorigin href="/assets/charts-CCAiPBnr.js">
@@ -21,6 +21,35 @@
 
 <body>
   <div id="root"></div>
+  <script>
+    // Auto-réparation : si le navigateur a gardé un graphique de modules
+    // périmé (cache de dépendances Vite recompilé pendant que la page était
+    // ouverte), l'import échoue avec "Importing a module script failed" /
+    // "Failed to fetch dynamically imported module". On recharge alors la
+    // page une fois (garde-fou anti-boucle de 8 s) au lieu de rester bloqué.
+    (function () {
+      var KEY = 'beubeu_selfheal_ts';
+      function maybeReload() {
+        try {
+          var now = Date.now();
+          var last = Number(sessionStorage.getItem(KEY) || 0);
+          if (now - last < 8000) return;
+          sessionStorage.setItem(KEY, String(now));
+          location.reload();
+        } catch (e) {
+          /* stockage indisponible : on ne fait rien */
+        }
+      }
+      var pattern = /Importing a module script failed|dynamically imported module|Failed to fetch/i;
+      window.addEventListener('error', function (e) {
+        if (pattern.test((e && e.message) || '')) maybeReload();
+      }, true);
+      window.addEventListener('unhandledrejection', function (e) {
+        var r = e && e.reason;
+        if (pattern.test(String((r && (r.message || r)) || ''))) maybeReload();
+      });
+    })();
+  </script>
 </body>
 
 </html>

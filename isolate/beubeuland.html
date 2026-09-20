@@ -261,11 +261,11 @@
   <div class="pay-box">
     <div class="icon"><i class="fa-solid fa-lock"></i></div>
     <h2>Débloque Beubeuland</h2>
-    <p>Tu as regardé les 2 vidéos gratuites. Voici ce que l’abonnement Premium débloque :</p>
+    <p>Tu as regardé les 2 vidéos gratuites. Pour accéder aux autres vidéos :</p>
     <ul class="premium-benefits">
+      <li><i class="fa-solid fa-check"></i> <b>3 € pour 2 mois</b> d’accès complet</li>
       <li><i class="fa-solid fa-check"></i> Accès à toutes les vidéos du feed</li>
       <li><i class="fa-solid fa-check"></i> Fin du flou et des cadenas</li>
-      <li><i class="fa-solid fa-check"></i> Lecture complète sans limite de 2 vidéos</li>
       <li><i class="fa-solid fa-check"></i> Accès aux contenus réservés aux membres</li>
       <li><i class="fa-solid fa-check"></i> Forum Premium par ville en temps réel</li>
     </ul>
@@ -325,8 +325,8 @@
   const R2_PUBLIC_BASE_URL = 'https://pub-00c98d5ab1b2428b9b2e58746009f991.r2.dev';
   const DEV_CODE = 'sil55201';
   const VERIFY_CHECKOUT_URL = 'https://fastidious-walrus-435.convex.site/verify_stripe_session';
-  const STRIPE_PAYMENT_LINK = 'https://buy.stripe.com/14A00i39S5Voagrd70ew80v';
-  const STRIPE_AMOUNT_CENTS = 990;
+  const STRIPE_PAYMENT_LINK = 'https://buy.stripe.com/14AaEW11K83w9cnc2Wew814';
+  const STRIPE_AMOUNT_CENTS = 300;
   const feed = document.getElementById('feed');
   const paywall = document.getElementById('paywall');
   let allVideos = [];
@@ -556,7 +556,7 @@
     const video = slide.querySelector('video');
     if (locked) {
       const lock = document.createElement('div'); lock.className = 'lock-layer';
-      lock.innerHTML = `<div class="lock-card"><i class="fa-solid fa-lock"></i><h2>Contenu réservé</h2><p>Les 2 premières vidéos sont gratuites. Abonne-toi pour continuer à regarder.</p><button class="orange-btn unlock" type="button"><i class="fa-solid fa-unlock"></i> Débloquer les vidéos</button></div>`;
+      lock.innerHTML = `<div class="lock-card"><i class="fa-solid fa-lock"></i><h2>Contenu réservé</h2><p>Les 2 premières vidéos sont gratuites. Accède à toutes les autres pour seulement 3 € pour 2 mois.</p><button class="orange-btn unlock" type="button"><i class="fa-solid fa-unlock"></i> Payer 3 € — 2 mois</button></div>`;
       lock.querySelector('.unlock').onclick = openPaywall;
       slide.appendChild(lock);
       return slide;
@@ -841,7 +841,7 @@
     } finally { prepareBtn.innerHTML = original; }
   };
   document.getElementById('subscribeBtn').onclick = () => {
-    const stripeUrl = 'https://buy.stripe.com/14A00i39S5Voagrd70ew80v';
+    const stripeUrl = 'https://buy.stripe.com/14AaEW11K83w9cnc2Wew814';
     if (stripeUrl.includes('REMPLACE')) alert('Remplace d’abord le lien Stripe dans le fichier HTML.');
     else window.open(stripeUrl, '_blank', 'noopener');
   };

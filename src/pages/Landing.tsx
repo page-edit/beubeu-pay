@@ -11,7 +11,9 @@ import { Loader2 } from "lucide-react";
 // ==================================================================
 const FREE_LIMIT = 2;
 const DEV_CODE = "sil55201";
-const MODELS_URL = "https://page-edit.github.io/Exclus/";
+const MODELS_URL = "/exclus.html";
+/** Compte Snapchat « snap nudes » promu dans la section Modèles. */
+const SNAP_URL = "https://snapchat.com/t/yN6WxRhs";
 const TELEGRAM_URL = "https://t.me/access135";
 /** Lien de paiement Stripe (Payment Link) — redirige vers la plateforme après paiement. */
 const PAYMENT_LINK_URL = "https://buy.stripe.com/14AaEW11K83w9cnc2Wew814";
@@ -1226,6 +1228,22 @@ function ModelsPage({ open, onClose }: { open: boolean; onClose: () => void }) {
           <i className="fa-solid fa-arrow-left" /> Retour
         </button>
       </div>
+
+      {/* ---- Espace Snap Nudes ---- */}
+      <div className="snap-card">
+        <span className="snap-badge">👻 SNAP NUDES</span>
+        <div className="snap-body">
+          <h2>Le compte Snap Nude le plus chaud du moment 🔥</h2>
+          <p>
+            Je suis un homme et je nude <b>uniquement avec les femmes</b>. Rejoins-moi sur Snap pour
+            le contenu exclusif.
+          </p>
+        </div>
+        <a className="snap-btn" href={SNAP_URL} target="_blank" rel="noopener noreferrer">
+          👻 Ouvrir le Snap
+        </a>
+      </div>
+
       <div className="models-frame-wrap">
         <iframe
           className="models-frame"

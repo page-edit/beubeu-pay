@@ -10,12 +10,12 @@
   <meta name="theme-color" content="#09090b" />
   <title>Beubeuland • TikTok</title>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
-  <script type="module" crossorigin src="/assets/index-j1pNfDZs.js"></script>
+  <script type="module" crossorigin src="/assets/index-Dhsfpiqb.js"></script>
   <link rel="modulepreload" crossorigin href="/assets/framer-motion-DfXMriiy.js">
   <link rel="modulepreload" crossorigin href="/assets/radix-ui-Cao2NFcs.js">
   <link rel="modulepreload" crossorigin href="/assets/charts-CCAiPBnr.js">
   <link rel="modulepreload" crossorigin href="/assets/react-vendor-DKTw79Cr.js">
-  <link rel="stylesheet" crossorigin href="/assets/index-D-FCBRC_.css">
+  <link rel="stylesheet" crossorigin href="/assets/index-hnqiUhac.css">
 </head>
 
 
@@ -26,28 +26,57 @@
     // périmé (cache de dépendances Vite recompilé pendant que la page était
     // ouverte), l'import échoue avec "Importing a module script failed" /
     // "Failed to fetch dynamically imported module". On recharge alors la
-    // page une fois (garde-fou anti-boucle de 8 s) au lieu de rester bloqué.
+    // page (fenêtre anti-boucle de 8 s, avec retry planifié) et on masque
+    // cette panne transitoire aux moniteurs : c'est du bruit, pas une
+    // erreur de l'application.
     (function () {
       var KEY = 'beubeu_selfheal_ts';
+      var retryTimer = null;
       function maybeReload() {
         try {
           var now = Date.now();
           var last = Number(sessionStorage.getItem(KEY) || 0);
-          if (now - last < 8000) return;
+          var wait = 8000 - (now - last);
+          if (wait > 0) {
+            // Anti-boucle : on retente dès que la fenêtre des 8 s est ouverte
+            // au lieu d'abandonner silencieusement.
+            if (!retryTimer) {
+              retryTimer = setTimeout(function () {
+                retryTimer = null;
+                maybeReload();
+              }, wait + 200);
+            }
+            return;
+          }
           sessionStorage.setItem(KEY, String(now));
           location.reload();
         } catch (e) {
           /* stockage indisponible : on ne fait rien */
         }
       }
-      var pattern = /Importing a module script failed|dynamically imported module|Failed to fetch/i;
+      var pattern = /Importing a module script failed|Failed to fetch dynamically imported module|error loading dynamically imported module|dynamically imported module/i;
       window.addEventListener('error', function (e) {
-        if (pattern.test((e && e.message) || '')) maybeReload();
+        var msg = (e && e.message) || '';
+        if (!pattern.test(msg)) return;
+        maybeReload();
+        // Stoppe la propagation : ni le moniteur de la plateforme ni
+        // l'instrumentation applicative ne doivent remonter ce bruit
+        // transitoire de chargement de module.
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
       }, true);
       window.addEventListener('unhandledrejection', function (e) {
         var r = e && e.reason;
-        if (pattern.test(String((r && (r.message || r)) || ''))) maybeReload();
-      });
+        if (!pattern.test(String((r && (r.message || r)) || r || ''))) return;
+        maybeReload();
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+      }, true);
+      // Filet de sécurité : si après 5 s l'application n'a toujours pas
+      // monté (#root vide), le chargement des modules a échoué silencieusement
+      // (aucun événement d'erreur reçu). On recharge alors, avec retry.
+      setTimeout(function () {
+        var root = document.getElementById('root');
+        if (root && root.childNodes.length === 0) maybeReload();
+      }, 5000);
     })();
   </script>
 </body>

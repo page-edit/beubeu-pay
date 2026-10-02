@@ -42,6 +42,13 @@
         var r = e && e.reason;
         if (pattern.test(String((r && (r.message || r)) || ''))) maybeReload();
       });
+      // Filet de sécurité : si après 4 s l'application n'a toujours pas
+      // monté (#root vide), le chargement des modules a échoué silencieusement
+      // (aucun événement d'erreur reçu). On recharge une fois alors.
+      setTimeout(function () {
+        var root = document.getElementById('root');
+        if (root && root.childNodes.length === 0) maybeReload();
+      }, 4000);
     })();
   </script>
   <script type="module" src="/src/main.tsx"></script>

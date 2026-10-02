@@ -29,6 +29,15 @@ type AsyncError = {
 
 type GenericError = SyncError | AsyncError;
 
+/**
+ * Transient module load failures: they happen when the dev server restarts
+ * while the page is open (stale module graph). The self-heal guard in
+ * index.html reloads the page automatically, so these must not raise the
+ * error dialog nor be reported as app errors.
+ */
+const MODULE_LOAD_FAILURE =
+  /Importing a module script failed|Failed to fetch dynamically imported module|error loading dynamically imported module|dynamically imported module/i;
+
 async function reportErrorToVly(errorData: {
   error: string;
   stackTrace?: string;
@@ -194,6 +203,19 @@ export function InstrumentationProvider({
           return;
         }
 
+        // Module load failures (dev server restart / stale module graph) are
+        // transient: the self-heal guard in index.html reloads the page once.
+        // Showing the error dialog or reporting them would just be noise.
+        if (MODULE_LOAD_FAILURE.test(event.message)) {
+          console.warn(
+            "Transient module load failure (\"" +
+              event.message +
+              '") — the page will self-reload if needed.',
+          );
+          event.preventDefault();
+          return;
+        }
+
         console.log(event);
         event.preventDefault();
         setError({
@@ -220,6 +242,12 @@ export function InstrumentationProvider({
 
     const handleRejection = async (event: PromiseRejectionEvent) => {
       try {
+        const reason0 = event.reason as { message?: string } | undefined;
+        if (MODULE_LOAD_FAILURE.test(String((reason0 && reason0.message) || event.reason))) {
+          console.warn("Transient module load rejection ignored (self-heal handles it).");
+          event.preventDefault();
+          return;
+        }
         console.error(event);
 
         if (import.meta.env.VITE_VLY_APP_ID) {

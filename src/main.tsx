@@ -14,6 +14,7 @@ import "./types/global.d.ts";
 const Landing = lazy(() => import("./pages/Landing.tsx"));
 const AuthPage = lazy(() => import("./pages/Auth.tsx"));
 const NotFound = lazy(() => import("./pages/NotFound.tsx"));
+const PaymentResult = lazy(() => import("./pages/PaymentResult.tsx"));
 
 // Simple loading fallback for route transitions
 function RouteLoading() {
@@ -68,6 +69,20 @@ createRoot(document.getElementById("root")!).render(
               <Route
                 path="/dashboard"
                 element={<Navigate to={{ pathname: "/", search: window.location.search }} replace />}
+              />
+              {/* Retours de paiement : la page ne fait que DEMANDER le statut
+                  réel au backend (aucun déblocage depuis l'URL). */}
+              <Route
+                path="/payment/success"
+                element={<PaymentResult variant="success" />}
+              />
+              <Route
+                path="/payment/pending"
+                element={<PaymentResult variant="pending" />}
+              />
+              <Route
+                path="/payment/failed"
+                element={<PaymentResult variant="failed" />}
               />
               <Route path="*" element={<NotFound />} />
             </Routes>

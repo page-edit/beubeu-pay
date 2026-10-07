@@ -486,6 +486,38 @@ function Slide({
 // Paywall modal (original design + working Stripe checkout)
 // ------------------------------------------------------------------
 function Paywall({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const startCheckout = useAction(api.checkout.startCheckout);
+  const [paying, setPaying] = useState(false);
+
+  // Nouveau flux : commande unique créée SERVEUR puis session Stripe Checkout.
+  // En cas d'indisponibilité, repli sur le lien de paiement existant.
+  const buy = async () => {
+    if (paying) return;
+    setPaying(true);
+    try {
+      const res = await startCheckout({
+        productKey: "premium_2m",
+        origin: window.location.origin,
+      });
+      if (res.ok && res.url) {
+        const url = res.url;
+        try {
+          if (window.top && window.top !== window) window.top.location.assign(url);
+          else window.location.assign(url);
+        } catch {
+          window.location.assign(url);
+        }
+        return;
+      }
+      toast.error(res.error ?? "Paiement indisponible — ouverture du lien sécurisé.");
+      window.open(PAYMENT_LINK_URL, "_top");
+    } catch {
+      window.open(PAYMENT_LINK_URL, "_top");
+    } finally {
+      setPaying(false);
+    }
+  };
+
   if (!open) return null;
 
   return (
@@ -513,11 +545,12 @@ function Paywall({ open, onClose }: { open: boolean; onClose: () => void }) {
             🎬 Toutes les vidéos sans flou ni cadenas
           </li>
         </ul>
-        {/* Lien Stripe Checkout : paiement hébergé par Stripe (3-D Secure inclus),
-            puis retour automatique sur la plateforme qui active Premium. */}
-        <a className="orange-btn" href={PAYMENT_LINK_URL} target="_top" rel="noopener noreferrer">
-          <i className="fa-solid fa-credit-card" /> S'abonner maintenant
-        </a>
+        {/* Paiement via le système de commandes interne (vérification serveur +
+            webhook), avec repli automatique sur le lien Stripe existant. */}
+        <button className="orange-btn" type="button" onClick={() => void buy()} disabled={paying}>
+          <i className="fa-solid fa-credit-card" />{" "}
+          {paying ? "Ouverture du paiement…" : "S'abonner maintenant"}
+        </button>
         <button className="close" onClick={onClose}>
           Continuer à regarder les aperçus
         </button>

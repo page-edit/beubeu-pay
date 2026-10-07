@@ -10,8 +10,11 @@ export const get = query({
   args: {},
   handler: async () => {
     return {
-      publishableKey: process.env.STRIPE_PUBLISHABLE_KEY ?? null,
-      configured: Boolean(process.env.STRIPE_SECRET_KEY),
+      publishableKey:
+        process.env.PAYMENT_PUBLIC_KEY ?? process.env.STRIPE_PUBLISHABLE_KEY ?? null,
+      configured: Boolean(
+        process.env.PAYMENT_SECRET_KEY ?? process.env.STRIPE_SECRET_KEY,
+      ),
     };
   },
 });

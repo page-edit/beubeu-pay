@@ -11,10 +11,12 @@
 import type * as admin from "../admin.js";
 import type * as auth from "../auth.js";
 import type * as auth_emailOtp from "../auth/emailOtp.js";
+import type * as checkout from "../checkout.js";
 import type * as demoPayments from "../demoPayments.js";
 import type * as forum from "../forum.js";
 import type * as guards from "../guards.js";
 import type * as http from "../http.js";
+import type * as orders from "../orders.js";
 import type * as payments from "../payments.js";
 import type * as stripe from "../stripe.js";
 import type * as stripeConfig from "../stripeConfig.js";
@@ -31,10 +33,12 @@ declare const fullApi: ApiFromModules<{
   admin: typeof admin;
   auth: typeof auth;
   "auth/emailOtp": typeof auth_emailOtp;
+  checkout: typeof checkout;
   demoPayments: typeof demoPayments;
   forum: typeof forum;
   guards: typeof guards;
   http: typeof http;
+  orders: typeof orders;
   payments: typeof payments;
   stripe: typeof stripe;
   stripeConfig: typeof stripeConfig;

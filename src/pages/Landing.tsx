@@ -968,7 +968,7 @@ function UploadModal({
 // ------------------------------------------------------------------
 // Panneau Admin (design original : stats, onglets, cartes, listes)
 // ------------------------------------------------------------------
-type AdminTab = "upload" | "videos" | "users" | "warnings" | "messages";
+type AdminTab = "upload" | "videos" | "users" | "warnings" | "messages" | "payments";
 
 function AdminPanel({
   open,
@@ -990,6 +990,45 @@ function AdminPanel({
   const videos = useQuery(api.videos.listAll, open && tab === "videos" ? {} : "skip");
   const users = useQuery(api.admin.listUsers, open && tab === "users" ? {} : "skip");
   const posts = useQuery(api.admin.listForumPosts, open && tab === "messages" ? {} : "skip");
+
+  // ---- Onglet Paiements : stats, filtres, commandes, transactions, avantages ----
+  const [payStatus, setPayStatus] = useState("");
+  const [payProduct, setPayProduct] = useState("");
+  const [payUser, setPayUser] = useState("");
+  const [payFrom, setPayFrom] = useState("");
+  const [payTo, setPayTo] = useState("");
+  const [payMin, setPayMin] = useState("");
+  const [refundTarget, setRefundTarget] = useState<string | null>(null);
+
+  const payFilters = {
+    status: payStatus || undefined,
+    productKey: payProduct || undefined,
+    userId: payUser.trim() || undefined,
+    from: payFrom ? new Date(`${payFrom}T00:00:00`).getTime() : undefined,
+    to: payTo ? new Date(`${payTo}T23:59:59.999`).getTime() : undefined,
+    minAmount:
+      payMin.trim() !== "" && !Number.isNaN(Number(payMin))
+        ? Math.round(Number(payMin) * 100)
+        : undefined,
+  };
+  const payStats = useQuery(api.orders.adminPaymentStats, open && tab === "payments" ? {} : "skip");
+  const payOrders = useQuery(
+    api.orders.adminListOrders,
+    open && tab === "payments" ? payFilters : "skip",
+  );
+  const payTxs = useQuery(
+    api.orders.adminListTransactions,
+    open && tab === "payments" ? {} : "skip",
+  );
+  const payEnts = useQuery(
+    api.orders.adminListEntitlements,
+    open && tab === "payments" ? {} : "skip",
+  );
+  const payProducts = useQuery(
+    api.orders.adminListProducts,
+    open && tab === "payments" ? {} : "skip",
+  );
+  const refundOrder = useAction(api.checkout.adminRefundOrder);
 
   const removeVideo = useMutation(api.videos.remove);
   const removePost = useMutation(api.forum.removePost);
@@ -1017,6 +1056,40 @@ function AdminPanel({
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Suppression impossible.");
     }
+  };
+
+  // Remboursement en deux temps (pas de modale bloquante en iframe).
+  const doRefund = async (orderCode: string) => {
+    if (refundTarget !== orderCode) {
+      setRefundTarget(orderCode);
+      return;
+    }
+    setRefundTarget(null);
+    try {
+      const res = await refundOrder({ orderCode });
+      if (res.ok) toast.success("Remboursement effectué — avantage révoqué.");
+      else toast.error(res.error ?? "Remboursement impossible.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Remboursement impossible.");
+    }
+  };
+
+  const payStatusColor = (s: string) =>
+    s === "paid"
+      ? "#4ade80"
+      : s === "refunded"
+        ? "#fbbf24"
+        : s === "pending"
+          ? "#fcd34d"
+          : "#f87171";
+
+  const payInput = {
+    padding: "9px 10px",
+    border: "1px solid #3f3f46",
+    borderRadius: 10,
+    background: "#0f0f11",
+    color: "#fff",
+    fontSize: 12,
   };
 
   const cityPosts = posts?.filter((p) => p.city === city) ?? [];
@@ -1068,6 +1141,7 @@ function AdminPanel({
             ["users", "Utilisateurs"],
             ["warnings", "Avertissements"],
             ["messages", "Messages"],
+            ["payments", "Paiements"],
           ] as [AdminTab, string][]).map(([id, label]) => (
             <button
               key={id}
@@ -1232,6 +1306,271 @@ function AdminPanel({
                     >
                       <i className="fa-solid fa-trash" /> Supprimer
                     </button>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {tab === "payments" && (
+            <>
+              <div className="admin-card-title">
+                <i className="fa-solid fa-euro-sign" style={{ color: "#f97316" }} /> Paiements &
+                commandes
+              </div>
+
+              {/* --- Statistiques --- */}
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
+                  gap: 10,
+                  padding: "0 14px 12px",
+                }}
+              >
+                {(
+                  [
+                    [
+                      "CA encaissé",
+                      payStats ? `${(payStats.revenueCents / 100).toFixed(2)} €` : "—",
+                    ],
+                    [
+                      "Remboursé",
+                      payStats ? `${(payStats.refundedCents / 100).toFixed(2)} €` : "—",
+                    ],
+                    ["Paiements réussis", String(payStats?.paid ?? 0)],
+                    ["En attente", String(payStats?.pending ?? 0)],
+                    ["Échoués", String(payStats?.failed ?? 0)],
+                    ["Annulés", String(payStats?.cancelled ?? 0)],
+                    ["Remboursements", String(payStats?.refunded ?? 0)],
+                    ["Commandes totales", String(payStats?.ordersTotal ?? 0)],
+                    ["Transactions", String(payStats?.transactionsCount ?? 0)],
+                    ["Avantages actifs", String(payStats?.activeEntitlements ?? 0)],
+                    ["Utilisateurs avantagés", String(payStats?.entitledUsers ?? 0)],
+                  ] as [string, string][]
+                ).map(([label, value]) => (
+                  <div
+                    key={label}
+                    style={{
+                      background: "#0f0f11",
+                      border: "1px solid #27272a",
+                      borderRadius: 12,
+                      padding: "10px 12px",
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: 10,
+                        color: "#71717a",
+                        textTransform: "uppercase",
+                        letterSpacing: 0.5,
+                      }}
+                    >
+                      {label}
+                    </div>
+                    <div style={{ fontSize: 16, fontWeight: 800, color: "#fb923c", marginTop: 3 }}>
+                      {value}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="hint" style={{ padding: "0 14px 12px" }}>
+                Aucune commission n'est prélevée par la plateforme : le montant payé par l'client
+                revient intégralement au compte marchand, moins les frais appliqués par le
+                prestataire de paiement (Stripe : environ 1,5 % + 0,25 € par paiement carte en € —
+                voir les tarifs Stripe en vigueur). Aucune donnée bancaire (PAN, CVV) n'est stockée.
+              </div>
+
+              {/* --- Filtres --- */}
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  padding: "0 14px 12px",
+                  alignItems: "center",
+                }}
+              >
+                <select
+                  value={payStatus}
+                  onChange={(e) => setPayStatus(e.target.value)}
+                  style={{ ...payInput, minWidth: 130 }}
+                >
+                  <option value="">Tous statuts</option>
+                  <option value="pending">En attente</option>
+                  <option value="paid">Payée</option>
+                  <option value="failed">Échouée</option>
+                  <option value="cancelled">Annulée</option>
+                  <option value="refunded">Remboursée</option>
+                </select>
+                <select
+                  value={payProduct}
+                  onChange={(e) => setPayProduct(e.target.value)}
+                  style={{ ...payInput, minWidth: 150 }}
+                >
+                  <option value="">Tous les produits</option>
+                  {payProducts?.map((p) => (
+                    <option key={p._id} value={p.key}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="date"
+                  value={payFrom}
+                  onChange={(e) => setPayFrom(e.target.value)}
+                  style={payInput}
+                  aria-label="Du"
+                />
+                <input
+                  type="date"
+                  value={payTo}
+                  onChange={(e) => setPayTo(e.target.value)}
+                  style={payInput}
+                  aria-label="Au"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  placeholder="Montant min (€)"
+                  value={payMin}
+                  onChange={(e) => setPayMin(e.target.value)}
+                  style={{ ...payInput, width: 130 }}
+                  aria-label="Montant minimum"
+                />
+                <input
+                  type="text"
+                  placeholder="Utilisateur (id)"
+                  value={payUser}
+                  onChange={(e) => setPayUser(e.target.value)}
+                  style={{ ...payInput, width: 160 }}
+                  aria-label="Utilisateur"
+                />
+                <button
+                  className="admin-mini"
+                  type="button"
+                  onClick={() => {
+                    setPayStatus("");
+                    setPayProduct("");
+                    setPayUser("");
+                    setPayFrom("");
+                    setPayTo("");
+                    setPayMin("");
+                  }}
+                >
+                  <i className="fa-solid fa-filter-circle-xmark" /> Réinit.
+                </button>
+              </div>
+
+              {/* --- Commandes --- */}
+              <div className="admin-list">
+                {payOrders === undefined && <div className="admin-empty">Chargement…</div>}
+                {payOrders?.length === 0 && (
+                  <div className="admin-empty">Aucune commande pour ces filtres</div>
+                )}
+                {payOrders?.map((o) => (
+                  <div key={o._id} className="admin-row">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="admin-row-title">
+                        {(o.amount / 100).toFixed(2)} {o.currency.toUpperCase()} · {o.productName}
+                      </div>
+                      <div className="admin-row-sub">
+                        {o.orderCode} · {o.email ?? o.userId} ·
+                        {new Date(o.createdAt).toLocaleString("fr-FR")}
+                        {o.paidAt ? ` · payée le ${new Date(o.paidAt).toLocaleString("fr-FR")}` : ""}
+                        {o.paymentReference ? ` · ${o.paymentReference}` : ""}
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                      <span className="admin-mini" style={{ color: payStatusColor(o.status) }}>
+                        {o.status}
+                      </span>
+                      {o.status === "paid" && (
+                        <button
+                          className="admin-mini"
+                          type="button"
+                          style={{ background: "#7f1d1d", color: "#fecaca" }}
+                          onClick={() => void doRefund(o.orderCode)}
+                        >
+                          <i className="fa-solid fa-rotate-left" />{" "}
+                          {refundTarget === o.orderCode ? "Confirmer ?" : "Rembourser"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* --- Transactions --- */}
+              <div className="admin-card-title" style={{ marginTop: 8 }}>
+                <i className="fa-solid fa-receipt" style={{ color: "#f97316" }} /> Historique des
+                transactions ({payTxs?.length ?? 0})
+              </div>
+              <div className="admin-list">
+                {payTxs === undefined && <div className="admin-empty">Chargement…</div>}
+                {payTxs?.length === 0 && (
+                  <div className="admin-empty">Aucune transaction enregistrée</div>
+                )}
+                {payTxs?.map((t) => (
+                  <div key={t._id} className="admin-row">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="admin-row-title">
+                        {(t.amount / 100).toFixed(2)} {t.currency.toUpperCase()} · {t.orderCode}
+                      </div>
+                      <div className="admin-row-sub" style={{ fontFamily: "monospace" }}>
+                        {t.provider}:{t.providerTransactionId}
+                        {t.refundReference ? ` · remb. ${t.refundReference}` : ""}
+                      </div>
+                      <div className="admin-row-sub">
+                        {new Date(t.createdAt).toLocaleString("fr-FR")}
+                        {t.refundedAt
+                          ? ` · remboursée le ${new Date(t.refundedAt).toLocaleString("fr-FR")}`
+                          : ""}
+                      </div>
+                    </div>
+                    <span className="admin-mini" style={{ color: payStatusColor(t.status) }}>
+                      {t.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              {/* --- Avantages obtenus --- */}
+              <div className="admin-card-title" style={{ marginTop: 8 }}>
+                <i className="fa-solid fa-key" style={{ color: "#f97316" }} /> Utilisateurs ayant
+                obtenu un avantage ({payEnts?.length ?? 0})
+              </div>
+              <div className="admin-list">
+                {payEnts === undefined && <div className="admin-empty">Chargement…</div>}
+                {payEnts?.length === 0 && (
+                  <div className="admin-empty">Aucun avantage accordé pour l'instant</div>
+                )}
+                {payEnts?.map((e) => (
+                  <div key={e._id} className="admin-row">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="admin-row-title">{e.userName}</div>
+                      <div className="admin-row-sub">
+                        {e.orderCode} · accordé le {new Date(e.grantedAt).toLocaleDateString("fr-FR")}
+                        {e.status === "revoked" && e.revokedAt
+                          ? ` · révoqué le ${new Date(e.revokedAt).toLocaleDateString("fr-FR")}`
+                          : ` · expire le ${new Date(e.expiresAt).toLocaleDateString("fr-FR")}`}
+                      </div>
+                    </div>
+                    <span
+                      className="admin-mini"
+                      style={{
+                        color:
+                          e.status === "active"
+                            ? "#4ade80"
+                            : e.status === "revoked"
+                              ? "#f87171"
+                              : "#fcd34d",
+                      }}
+                    >
+                      {e.status}
+                    </span>
                   </div>
                 ))}
               </div>

@@ -276,7 +276,7 @@ export default function PaymentResult({ variant }: { variant: Variant }) {
             >
               <Row label="Produit" value={order?.productName ?? "Beubeuland Premium — 2 mois"} />
               <Row label="Montant payé" value={amountLabel} />
-              <Row label="Commande" value={order?.orderId ?? orderId} mono />
+              <Row label="Commande" value={order?.orderCode ?? orderId} mono />
               <Row
                 label="Avantage"
                 value={
